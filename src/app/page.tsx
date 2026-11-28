@@ -1,0 +1,963 @@
+"use client";
+
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import type { User } from "@supabase/supabase-js";
+import {
+  BedDouble,
+  Check,
+  Dumbbell,
+  Footprints,
+  Pill,
+  Sparkles,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { supabase, supabaseConfigured } from "@/lib/supabase";
+
+const habits = [
+  { name: "Sups", detail: "Supplements einnehmen", Icon: Pill },
+  { name: "Sport", detail: "Bewegung für den Körper", Icon: Dumbbell },
+  { name: "Walk", detail: "Eine Runde an der frischen Luft", Icon: Footprints },
+  { name: "Stretch", detail: "Kurz dehnen und durchatmen", Icon: Sparkles },
+  { name: "Bed", detail: "Rechtzeitig zur Ruhe kommen", Icon: BedDouble },
+];
+
+const storageKey = "daymark-habits";
+const changeEvent = "daymark-habits-change";
+const emptySnapshot = "[]";
+const habitNames = new Set(habits.map(({ name }) => name));
+let memoryDays: Record<string, string[]> = {};
+const trackerStorageKey = "daymark-trackers";
+const cloudUserStorageKey = "daymark-cloud-user";
+const pendingSyncStorageKey = "daymark-pending-sync";
+const emptyTrackerValues = {
+  weight: "",
+  sleep: "",
+  kcal: "",
+  protein: "",
+  carbs: "",
+  fat: "",
+};
+type TrackerValues = typeof emptyTrackerValues;
+type TrackerField = keyof TrackerValues;
+let memoryTrackerDays: Record<string, TrackerValues> = {};
+let activeCloudUserId: string | null = null;
+let cloudWriteQueue: Promise<void> = Promise.resolve();
+const cloudChangeVersions: Record<string, number> = {};
+const pendingSyncDates: Record<string, string[]> = {};
+
+type WeekDay = {
+  key: string;
+  weekday: string;
+  dayNumber: number;
+  isToday: boolean;
+  completed: string[];
+};
+
+type TrackerWeekDay = {
+  key: string;
+  weekday: string;
+  dayNumber: number;
+  isToday: boolean;
+  values: TrackerValues;
+};
+
+function getDateKey(date: Date) {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function normalizeHabits(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter(
+    (name): name is string => typeof name === "string" && habitNames.has(name),
+  ))];
+}
+
+function normalizeHistory(value: unknown): Record<string, string[]> {
+  if (typeof value !== "object" || value === null) return {};
+
+  if (
+    "days" in value &&
+    typeof value.days === "object" &&
+    value.days !== null
+  ) {
+    return Object.fromEntries(
+      Object.entries(value.days).flatMap(([key, completed]) =>
+        /^\d{4}-\d{2}-\d{2}$/.test(key) && Array.isArray(completed)
+          ? [[key, normalizeHabits(completed)]]
+          : [],
+      ),
+    );
+  }
+
+  // Sprint 2 stored only today's habits. Keep that record during the upgrade.
+  if (
+    "date" in value &&
+    typeof value.date === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value.date) &&
+    "completed" in value
+  ) {
+    return { [value.date]: normalizeHabits(value.completed) };
+  }
+
+  return {};
+}
+
+function getStoredDays() {
+  try {
+    const saved = localStorage.getItem(storageKey);
+    if (!saved) return memoryDays;
+    memoryDays = normalizeHistory(JSON.parse(saved) as unknown);
+    return memoryDays;
+  } catch {
+    return memoryDays;
+  }
+}
+
+function getWeekSnapshot() {
+  const today = new Date();
+  const todayKey = getDateKey(today);
+  const storedDays = getStoredDays();
+  const week: WeekDay[] = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(today);
+    date.setDate(today.getDate() - (6 - index));
+    const key = getDateKey(date);
+
+    return {
+      key,
+      weekday: new Intl.DateTimeFormat("de-DE", { weekday: "short" })
+        .format(date)
+        .replace(".", "")
+        .slice(0, 2),
+      dayNumber: date.getDate(),
+      isToday: key === todayKey,
+      completed: storedDays[key] ?? [],
+    };
+  });
+
+  return JSON.stringify(week);
+}
+
+function saveCompleted(dateKey: string, completed: string[]) {
+  memoryDays = { ...getStoredDays(), [dateKey]: completed };
+  try {
+    localStorage.setItem(storageKey, JSON.stringify({ days: memoryDays }));
+  } catch {
+    // Das Dashboard bleibt auch nutzbar, wenn der Browser Speicher blockiert.
+  }
+  window.dispatchEvent(new Event(changeEvent));
+  return syncCloudDay(dateKey);
+}
+
+function subscribeToCompleted(callback: () => void) {
+  window.addEventListener(changeEvent, callback);
+  window.addEventListener("storage", callback);
+  return () => {
+    window.removeEventListener(changeEvent, callback);
+    window.removeEventListener("storage", callback);
+  };
+}
+
+function normalizeTrackerValues(value: unknown): TrackerValues {
+  if (typeof value !== "object" || value === null) return { ...emptyTrackerValues };
+  return Object.fromEntries(
+    Object.keys(emptyTrackerValues).map((key) => {
+      const candidate = (value as Record<string, unknown>)[key];
+      return [key, typeof candidate === "string" || typeof candidate === "number" ? String(candidate) : ""];
+    }),
+  ) as TrackerValues;
+}
+
+function normalizeTrackerHistory(value: unknown): Record<string, TrackerValues> {
+  if (typeof value !== "object" || value === null) return {};
+
+  if (
+    "days" in value &&
+    typeof value.days === "object" &&
+    value.days !== null
+  ) {
+    return Object.fromEntries(
+      Object.entries(value.days).flatMap(([key, values]) =>
+        /^\d{4}-\d{2}-\d{2}$/.test(key)
+          ? [[key, normalizeTrackerValues(values)]]
+          : [],
+      ),
+    );
+  }
+
+  // Keep today's entries from the previous single-day format.
+  if (
+    "date" in value &&
+    typeof value.date === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value.date) &&
+    "values" in value
+  ) {
+    return { [value.date]: normalizeTrackerValues(value.values) };
+  }
+
+  return {};
+}
+
+function getStoredTrackerDays() {
+  try {
+    const saved = localStorage.getItem(trackerStorageKey);
+    if (!saved) return memoryTrackerDays;
+    memoryTrackerDays = normalizeTrackerHistory(JSON.parse(saved) as unknown);
+    return memoryTrackerDays;
+  } catch {
+    return memoryTrackerDays;
+  }
+}
+
+type CloudDailyEntry = {
+  log_date: string;
+  completed_habits: string[] | null;
+  weight: number | null;
+  sleep: number | null;
+  kcal: number | null;
+  protein: number | null;
+  carbs: number | null;
+  fat: number | null;
+};
+
+function toNullableNumber(value: string) {
+  if (value.trim() === "") return null;
+  const numericValue = Number(value);
+  return Number.isFinite(numericValue) ? numericValue : null;
+}
+
+function makeCloudEntry(userId: string, dateKey: string) {
+  const metrics = getStoredTrackerDays()[dateKey] ?? emptyTrackerValues;
+  return {
+    user_id: userId,
+    log_date: dateKey,
+    completed_habits: getStoredDays()[dateKey] ?? [],
+    weight: toNullableNumber(metrics.weight),
+    sleep: toNullableNumber(metrics.sleep),
+    kcal: toNullableNumber(metrics.kcal),
+    protein: toNullableNumber(metrics.protein),
+    carbs: toNullableNumber(metrics.carbs),
+    fat: toNullableNumber(metrics.fat),
+  };
+}
+
+function storeLocalHistories(
+  habitDays: Record<string, string[]>,
+  trackerDays: Record<string, TrackerValues>,
+  userId: string,
+) {
+  memoryDays = habitDays;
+  memoryTrackerDays = trackerDays;
+  try {
+    localStorage.setItem(storageKey, JSON.stringify({ days: habitDays }));
+    localStorage.setItem(trackerStorageKey, JSON.stringify({ days: trackerDays }));
+    localStorage.setItem(cloudUserStorageKey, userId);
+  } catch {
+    // Die Cloud-Daten bleiben auch nutzbar, wenn der Browser Speicher blockiert.
+  }
+  window.dispatchEvent(new Event(changeEvent));
+}
+
+function clearLocalHistories() {
+  memoryDays = {};
+  memoryTrackerDays = {};
+  try {
+    localStorage.removeItem(storageKey);
+    localStorage.removeItem(trackerStorageKey);
+  } catch {
+    // Die Cloud-Kopie bleibt bestehen, wenn lokaler Speicher nicht verfügbar ist.
+  }
+  window.dispatchEvent(new Event(changeEvent));
+}
+
+async function loadAndMigrateCloudHistory(userId: string) {
+  if (!supabase) throw new Error("Supabase ist nicht konfiguriert.");
+
+  const { data, error } = await supabase
+    .from("daily_entries")
+    .select("log_date, completed_habits, weight, sleep, kcal, protein, carbs, fat")
+    .order("log_date", { ascending: true });
+  if (error) throw error;
+
+  const remoteRows = (data ?? []) as unknown as CloudDailyEntry[];
+  const remoteDates = new Set(remoteRows.map((row) => row.log_date));
+  const localBelongsToUser = localCacheBelongsToUser(userId);
+  const localHabits = localBelongsToUser ? getStoredDays() : {};
+  const localMetrics = localBelongsToUser ? getStoredTrackerDays() : {};
+  const localDates = new Set([...Object.keys(localHabits), ...Object.keys(localMetrics)]);
+  const pendingDates = localBelongsToUser ? getPendingSyncDates(userId) : new Set<string>();
+  const localOnlyRows = [...localDates]
+    .filter((dateKey) => !remoteDates.has(dateKey) || pendingDates.has(dateKey))
+    .map((dateKey) => makeCloudEntry(userId, dateKey));
+
+    const localValuesForRemoteDays = remoteRows.map((row) => {
+      const localValues = localMetrics[row.log_date];
+      if (!localValues || pendingDates.has(row.log_date)) return { ...row, user_id: userId };
+      return {
+        ...row,
+        user_id: userId,
+        weight: row.weight ?? toNullableNumber(localValues.weight),
+        sleep: row.sleep ?? toNullableNumber(localValues.sleep),
+        kcal: row.kcal ?? toNullableNumber(localValues.kcal),
+        protein: row.protein ?? toNullableNumber(localValues.protein),
+        carbs: row.carbs ?? toNullableNumber(localValues.carbs),
+        fat: row.fat ?? toNullableNumber(localValues.fat),
+      };
+    });
+    const localRowDates = new Set(localOnlyRows.map((row) => row.log_date));
+    const missingMetricRows = localValuesForRemoteDays.filter((row, index) => {
+      if (localRowDates.has(row.log_date)) return false;
+      const original = remoteRows[index];
+      return row.weight !== original.weight || row.sleep !== original.sleep ||
+        row.kcal !== original.kcal || row.protein !== original.protein ||
+        row.carbs !== original.carbs || row.fat !== original.fat;
+    });
+    const rowsToUpload = [...localOnlyRows, ...missingMetricRows];
+
+    if (rowsToUpload.length > 0) {
+    const { error: uploadError } = await supabase
+      .from("daily_entries")
+        .upsert(rowsToUpload, { onConflict: "user_id,log_date" });
+    if (uploadError) throw uploadError;
+    localOnlyRows.forEach((row) => clearPendingSyncDate(userId, row.log_date));
+  }
+
+  const mergedRows = [
+      ...localValuesForRemoteDays.filter((row) => !localRowDates.has(row.log_date)),
+    ...localOnlyRows,
+  ];
+  const mergedHabits: Record<string, string[]> = {};
+  const mergedMetrics: Record<string, TrackerValues> = {};
+
+  for (const row of mergedRows) {
+    mergedHabits[row.log_date] = normalizeHabits(row.completed_habits);
+    mergedMetrics[row.log_date] = normalizeTrackerValues({
+      weight: row.weight,
+      sleep: row.sleep,
+      kcal: row.kcal,
+      protein: row.protein,
+      carbs: row.carbs,
+      fat: row.fat,
+    });
+  }
+
+  storeLocalHistories(mergedHabits, mergedMetrics, userId);
+}
+
+function localCacheBelongsToUser(userId: string) {
+  try {
+    const cachedUserId = localStorage.getItem(cloudUserStorageKey);
+    return !cachedUserId || cachedUserId === userId;
+  } catch {
+    return true;
+  }
+}
+
+function getPendingSyncDates(userId: string) {
+  try {
+    const saved = localStorage.getItem(`${pendingSyncStorageKey}:${userId}`);
+    const parsed: unknown = saved ? JSON.parse(saved) : pendingSyncDates[userId] ?? [];
+    const dates = Array.isArray(parsed) ? parsed.filter((date): date is string => typeof date === "string") : [];
+    pendingSyncDates[userId] = dates;
+    return new Set(dates);
+  } catch {
+    return new Set(pendingSyncDates[userId] ?? []);
+  }
+}
+
+function markPendingSyncDate(userId: string, dateKey: string) {
+  const dates = getPendingSyncDates(userId);
+  dates.add(dateKey);
+  pendingSyncDates[userId] = [...dates];
+  try {
+    localStorage.setItem(`${pendingSyncStorageKey}:${userId}`, JSON.stringify(pendingSyncDates[userId]));
+  } catch {
+    // Keep the pending marker in memory if browser storage is unavailable.
+  }
+}
+
+function clearPendingSyncDate(userId: string, dateKey: string) {
+  pendingSyncDates[userId] = [...getPendingSyncDates(userId)].filter((date) => date !== dateKey);
+  try {
+    localStorage.setItem(`${pendingSyncStorageKey}:${userId}`, JSON.stringify(pendingSyncDates[userId]));
+  } catch {
+    // The next successful cloud load can reconcile the local copy.
+  }
+}
+
+function syncCloudDay(dateKey: string): Promise<void> {
+  const client = supabase;
+  const userId = activeCloudUserId;
+  if (!client || !userId) return Promise.resolve();
+  markPendingSyncDate(userId, dateKey);
+  const versionKey = `${userId}:${dateKey}`;
+  const changeVersion = (cloudChangeVersions[versionKey] ?? 0) + 1;
+  cloudChangeVersions[versionKey] = changeVersion;
+
+  cloudWriteQueue = cloudWriteQueue.catch(() => undefined).then(async () => {
+    if (activeCloudUserId !== userId) return;
+    const { error } = await client
+      .from("daily_entries")
+      .upsert(makeCloudEntry(userId, dateKey), { onConflict: "user_id,log_date" });
+    if (error) throw error;
+    if (cloudChangeVersions[versionKey] === changeVersion) {
+      clearPendingSyncDate(userId, dateKey);
+    }
+  });
+  return cloudWriteQueue;
+}
+
+function getTrackerWeekSnapshot() {
+  const today = new Date();
+  const todayKey = getDateKey(today);
+  const storedDays = getStoredTrackerDays();
+  const week: TrackerWeekDay[] = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(today);
+    date.setDate(today.getDate() - (6 - index));
+    const key = getDateKey(date);
+
+    return {
+      key,
+      weekday: new Intl.DateTimeFormat("de-DE", { weekday: "short" })
+        .format(date)
+        .replace(".", "")
+        .slice(0, 2),
+      dayNumber: date.getDate(),
+      isToday: key === todayKey,
+      values: storedDays[key] ?? { ...emptyTrackerValues },
+    };
+  });
+
+  return JSON.stringify(week);
+}
+
+function getTrendHeight(values: string[], index: number) {
+  const numericValues = values.map((value) => value.trim() === "" ? null : Number(value));
+  const current = numericValues[index];
+  const filled = numericValues.filter((value): value is number => value !== null && Number.isFinite(value));
+  if (current === null || current === undefined || !Number.isFinite(current) || filled.length === 0) return 0;
+
+  const min = Math.min(...filled);
+  const max = Math.max(...filled);
+  return max === min ? 68 : 24 + ((current - min) / (max - min)) * 68;
+}
+
+function saveTrackerValue(dateKey: string, field: TrackerField, value: string) {
+  const currentValues = getStoredTrackerDays()[dateKey] ?? { ...emptyTrackerValues };
+  memoryTrackerDays = {
+    ...getStoredTrackerDays(),
+    [dateKey]: { ...currentValues, [field]: value },
+  };
+  try {
+    localStorage.setItem(trackerStorageKey, JSON.stringify({ days: memoryTrackerDays }));
+  } catch {
+    // Die Eingaben bleiben auch nutzbar, wenn der Browser Speicher blockiert.
+  }
+  window.dispatchEvent(new Event(changeEvent));
+  return syncCloudDay(dateKey);
+}
+
+function MetricTrendCard({
+  field,
+  label,
+  unit,
+  week,
+}: {
+  field: TrackerField;
+  label: string;
+  unit: string;
+  week: TrackerWeekDay[];
+}) {
+  const values = week.map((day) => day.values[field]);
+  const todayValue = week.find((day) => day.isToday)?.values[field] ?? "";
+
+  return (
+    <article className="rounded-2xl border border-line bg-white p-4">
+      <div className="mb-4 flex items-start justify-between gap-2">
+        <h3 className="text-sm font-semibold text-ink">{label}</h3>
+        <p className="text-right text-sm font-semibold tabular-nums text-forest">
+          {todayValue || "—"}<span className="ml-1 text-[10px] font-medium text-muted">{unit}</span>
+        </p>
+      </div>
+      <div className="grid grid-cols-7 gap-1.5">
+        {week.map((day, index) => {
+          const value = values[index];
+          const height = getTrendHeight(values, index);
+          return (
+            <div key={day.key} className="flex min-w-0 flex-col items-center gap-2">
+              <div className="flex h-12 w-full items-end" title={`${day.weekday} ${day.dayNumber}: ${value || "keine Angabe"} ${unit}`}>
+                <span
+                  aria-hidden="true"
+                  className={`w-full rounded-t-md ${value ? "bg-forest/75" : "bg-mist"}`}
+                  style={{ height: value ? `${height}%` : "3px" }}
+                />
+              </div>
+              <span className={`text-[9px] ${day.isToday ? "font-semibold text-forest" : "text-muted"}`}>{day.weekday}</span>
+            </div>
+          );
+        })}
+      </div>
+    </article>
+  );
+}
+
+function MacroTrendCard({ week }: { week: TrackerWeekDay[] }) {
+  const fields = [
+    ["protein", "Protein"],
+    ["carbs", "Kohlenhydrate"],
+    ["fat", "Fett"],
+  ] as const;
+
+  return (
+    <article className="col-span-2 rounded-2xl border border-line bg-white p-4 lg:col-span-3">
+      <div className="mb-4 flex items-center justify-between">
+        <h3 className="text-sm font-semibold text-ink">Makros</h3>
+        <span className="text-[10px] text-muted">Gramm pro Tag</span>
+      </div>
+      <div className="grid grid-cols-[4.5rem_repeat(7,minmax(0,1fr))] gap-x-1.5 gap-y-3 sm:gap-x-2">
+        <span aria-hidden="true" />
+        {week.map((day) => (
+          <span key={day.key} className={`text-center text-[9px] ${day.isToday ? "font-semibold text-forest" : "text-muted"}`}>{day.weekday}</span>
+        ))}
+        {fields.map(([field, label]) => {
+          const values = week.map((day) => day.values[field]);
+          return (
+            <div key={field} className="contents">
+              <span className="flex items-center truncate text-[10px] text-muted sm:text-xs">{label}</span>
+              {week.map((day, index) => {
+                const value = values[index];
+                const height = getTrendHeight(values, index);
+                return (
+                  <span key={day.key} className="flex min-w-0 flex-col items-center justify-end gap-1" title={`${label} · ${day.weekday} ${day.dayNumber}: ${value || "keine Angabe"} g`}>
+                    <span className="max-w-full truncate text-[8px] tabular-nums text-muted">{value || "—"}</span>
+                    <span className="flex h-5 w-full items-end">
+                      <span aria-hidden="true" className={`w-full rounded-t-sm ${value ? "bg-forest/75" : "bg-mist"}`} style={{ height: value ? `${height}%` : "2px" }} />
+                    </span>
+                  </span>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+    </article>
+  );
+}
+
+export default function Home() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(!supabaseConfigured);
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authMessage, setAuthMessage] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [syncStatus, setSyncStatus] = useState(supabaseConfigured ? "checking" : "local");
+  const [cloudError, setCloudError] = useState("");
+  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!supabase) return;
+    let mounted = true;
+
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!mounted) return;
+      if (error) setAuthError(error.message);
+      const sessionUser = data.session?.user ?? null;
+      setUser(sessionUser);
+      setAuthReady(true);
+      setSyncStatus(sessionUser ? "syncing" : "signed-out");
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return;
+      const sessionUser = session?.user ?? null;
+      setUser((current) => current?.id === sessionUser?.id ? current : sessionUser);
+      setAuthReady(true);
+      if (event === "SIGNED_IN" || event === "INITIAL_SESSION") {
+        setSyncStatus(sessionUser ? "syncing" : "signed-out");
+      }
+      if (event === "SIGNED_OUT" || !sessionUser) {
+        setSyncStatus("signed-out");
+        activeCloudUserId = null;
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!supabase || !user) {
+      activeCloudUserId = null;
+      return;
+    }
+
+    let cancelled = false;
+    loadAndMigrateCloudHistory(user.id)
+      .then(() => {
+        if (cancelled) return;
+        activeCloudUserId = user.id;
+        setCloudError("");
+        setSyncStatus("synced");
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        activeCloudUserId = null;
+        setCloudError(error instanceof Error ? error.message : "Cloud-Synchronisierung fehlgeschlagen.");
+        setSyncStatus("error");
+      });
+
+    return () => {
+      cancelled = true;
+      if (activeCloudUserId === user.id) activeCloudUserId = null;
+    };
+  }, [user]);
+
+  async function handleAuthSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!supabase) return;
+    setAuthBusy(true);
+    setAuthError("");
+    setAuthMessage("");
+
+    try {
+      const result = authMode === "signin"
+        ? await supabase.auth.signInWithPassword({ email: authEmail, password: authPassword })
+        : await supabase.auth.signUp({
+            email: authEmail,
+            password: authPassword,
+            options: { emailRedirectTo: window.location.origin },
+          });
+
+      if (result.error) {
+        setAuthError(result.error.message);
+      } else if (authMode === "signup" && !result.data.session) {
+        setAuthMessage("Konto angelegt. Bitte bestätige zuerst den Link in deiner E-Mail.");
+      } else {
+        setAuthMessage("Anmeldung erfolgreich. Deine Daten werden synchronisiert …");
+      }
+    } catch {
+      setAuthError("Verbindung fehlgeschlagen. Prüfe deine Internetverbindung und versuche es erneut.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function handleSignOut() {
+    if (!supabase) return;
+    setAuthError("");
+    try {
+      if (user && activeCloudUserId !== user.id) {
+        throw new Error("Abmelden erst möglich, wenn die Cloud-Daten erfolgreich geladen wurden.");
+      }
+      await cloudWriteQueue;
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+      activeCloudUserId = null;
+      clearLocalHistories();
+    } catch (error) {
+      setCloudError(error instanceof Error ? error.message : "Abmelden fehlgeschlagen.");
+      setSyncStatus("error");
+    }
+  }
+
+  function watchCloudWrite(write: Promise<void>) {
+    if (!user || activeCloudUserId !== user.id) return;
+    setSyncStatus("saving");
+    void write
+      .then(() => setSyncStatus("synced"))
+      .catch((error: unknown) => {
+        setCloudError(error instanceof Error ? error.message : "Cloud-Synchronisierung fehlgeschlagen.");
+        setSyncStatus("error");
+      });
+  }
+
+  const weekSnapshot = useSyncExternalStore(
+    subscribeToCompleted,
+    getWeekSnapshot,
+    () => emptySnapshot,
+  );
+  const week = JSON.parse(weekSnapshot) as WeekDay[];
+  const activeDayKey = selectedDayKey ?? week.find((day) => day.isToday)?.key ?? "";
+  const activeDay = week.find((day) => day.key === activeDayKey);
+  const activeDayLabel = activeDay?.isToday
+    ? "Heute"
+    : activeDay
+      ? `${activeDay.weekday}, ${activeDay.dayNumber}.`
+      : "Heute";
+  const completed = activeDay?.completed ?? [];
+  const doneCount = completed.length;
+  const trackerWeekSnapshot = useSyncExternalStore(
+    subscribeToCompleted,
+    getTrackerWeekSnapshot,
+    () => emptySnapshot,
+  );
+  const trackerWeek = JSON.parse(trackerWeekSnapshot) as TrackerWeekDay[];
+  const trackerValues = trackerWeek.find((day) => day.key === activeDayKey)?.values ?? emptyTrackerValues;
+
+  function toggleHabit(name: string) {
+    if (!activeDayKey) return;
+    watchCloudWrite(saveCompleted(
+      activeDayKey,
+      completed.includes(name)
+        ? completed.filter((habit) => habit !== name)
+        : [...completed, name],
+    ));
+  }
+
+  function updateTracker(field: TrackerField, value: string) {
+    if (!activeDayKey) return;
+    watchCloudWrite(saveTrackerValue(activeDayKey, field, value));
+  }
+
+  if (process.env.NODE_ENV === "production" && !supabaseConfigured) {
+    return (
+      <main className="grid min-h-screen place-items-center px-5 py-10">
+        <div className="max-w-md rounded-[2rem] border border-line bg-white p-8 text-center shadow-card">
+          <h1 className="text-xl font-semibold text-ink">Cloud-Verbindung fehlt noch</h1>
+          <p className="mt-3 text-sm leading-6 text-muted">Die Supabase-URL und der Publishable Key müssen als Umgebungsvariablen eingerichtet werden, bevor das Dashboard online verfügbar ist.</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (supabaseConfigured && !authReady) {
+    return (
+      <main className="grid min-h-screen place-items-center px-5 py-10">
+        <p className="text-sm text-muted">Anmeldung wird geprüft …</p>
+      </main>
+    );
+  }
+
+  if (supabaseConfigured && !user) {
+    return (
+      <main className="grid min-h-screen place-items-center px-5 py-10">
+        <form onSubmit={handleAuthSubmit} className="w-full max-w-md rounded-[2rem] border border-line bg-white p-7 shadow-card sm:p-9">
+          <span className="grid size-11 place-items-center rounded-2xl bg-forest text-white">
+            <Sparkles size={20} />
+          </span>
+          <p className="mt-6 text-xs font-semibold uppercase tracking-[0.18em] text-muted">daymark · Cloud</p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-ink">{authMode === "signin" ? "Willkommen zurück" : "Konto erstellen"}</h1>
+          <p className="mt-2 text-sm text-muted">Melde dich an, um deine Tageswerte zwischen PC und Handy zu synchronisieren.</p>
+
+          <label className="mt-6 grid gap-1.5 text-sm font-medium text-ink">
+            E-Mail
+            <input type="email" autoComplete="email" required value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} className="h-11 rounded-xl border border-line px-3 outline-none focus-visible:ring-2 focus-visible:ring-forest" />
+          </label>
+          <label className="mt-4 grid gap-1.5 text-sm font-medium text-ink">
+            Passwort
+            <input type="password" autoComplete={authMode === "signin" ? "current-password" : "new-password"} minLength={8} required value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} className="h-11 rounded-xl border border-line px-3 outline-none focus-visible:ring-2 focus-visible:ring-forest" />
+          </label>
+
+          {authError && <p role="alert" className="mt-4 text-sm text-red-700">{authError}</p>}
+          {authMessage && <p role="status" className="mt-4 text-sm text-forest">{authMessage}</p>}
+
+          <button type="submit" disabled={authBusy} className="mt-6 h-11 w-full rounded-xl bg-forest px-4 text-sm font-semibold text-white transition-colors hover:bg-forest/90 disabled:opacity-60">
+            {authBusy ? "Einen Moment …" : authMode === "signin" ? "Anmelden" : "Konto erstellen"}
+          </button>
+          <button type="button" onClick={() => { setAuthMode(authMode === "signin" ? "signup" : "signin"); setAuthError(""); setAuthMessage(""); }} className="mt-4 w-full text-sm font-medium text-forest hover:underline">
+            {authMode === "signin" ? "Noch kein Konto? Konto erstellen" : "Schon ein Konto? Anmelden"}
+          </button>
+        </form>
+      </main>
+    );
+  }
+
+  if (supabaseConfigured && user && syncStatus === "syncing") {
+    return (
+      <main className="grid min-h-screen place-items-center px-5 py-10">
+        <p className="text-sm text-muted">Deine Daten werden synchronisiert …</p>
+      </main>
+    );
+  }
+
+  return (
+    <main className="min-h-screen px-5 py-8 sm:px-8 sm:py-12">
+      <div className="mx-auto w-full max-w-5xl">
+        <header className="mb-10 flex items-center justify-between sm:mb-14">
+          <a href="#heute" className="flex items-center gap-3" aria-label="Daymark Startseite">
+            <span className="grid size-10 place-items-center rounded-2xl bg-forest text-white shadow-sm">
+              <Sparkles size={19} strokeWidth={1.8} />
+            </span>
+            <span className="text-lg font-semibold tracking-tight text-ink">daymark</span>
+          </a>
+          <div className="flex items-center gap-2">
+            {user ? (
+              <>
+                <span className="hidden max-w-40 truncate text-xs text-muted sm:block">{user.email}</span>
+                <span className="rounded-full border border-line bg-white/70 px-3 py-2 text-[10px] font-medium text-forest sm:px-4 sm:text-xs">{syncStatus === "error" ? "Sync-Fehler" : syncStatus === "saving" ? "Speichert …" : "Synchronisiert"}</span>
+                <button type="button" onClick={handleSignOut} className="rounded-full border border-line bg-white/70 px-3 py-2 text-[10px] font-medium text-muted hover:text-ink sm:text-xs">Abmelden</button>
+              </>
+            ) : (
+              <span className="rounded-full border border-line bg-white/70 px-3.5 py-2 text-xs font-medium capitalize text-muted shadow-sm sm:px-4 sm:text-sm">Heute</span>
+            )}
+          </div>
+        </header>
+
+        {syncStatus === "error" && cloudError && (
+          <div role="alert" className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Cloud-Synchronisierung fehlgeschlagen. Änderungen bleiben vorerst auf diesem Gerät. {cloudError}
+          </div>
+        )}
+
+        <section id="heute" className="grid gap-6 lg:grid-cols-[1.05fr_0.95fr] lg:gap-8">
+          <section aria-labelledby="tracker-heading" className="rounded-[2rem] border border-line bg-white/80 p-5 shadow-card sm:p-7">
+            <div className="mb-5 flex items-end justify-between px-1">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">{activeDayLabel}</p>
+                <h1 id="tracker-heading" className="mt-1 text-2xl font-semibold tracking-tight text-ink">Tages-Tracker</h1>
+              </div>
+              <span className="pb-1 text-xs text-muted">Speichert automatisch</span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="grid gap-1.5 rounded-2xl border border-line bg-white p-3">
+                <span className="text-xs font-medium text-muted">Gewicht <span className="text-[10px]">kg</span></span>
+                <input type="number" min="0" step="0.1" inputMode="decimal" value={trackerValues.weight} onChange={(event) => updateTracker("weight", event.target.value)} placeholder="—" aria-label="Gewicht in Kilogramm" className="h-9 w-full bg-transparent text-lg font-semibold text-ink outline-none placeholder:text-[#c4c8c0]" />
+              </label>
+              <label className="grid gap-1.5 rounded-2xl border border-line bg-white p-3">
+                <span className="text-xs font-medium text-muted">Schlaf <span className="text-[10px]">Std.</span></span>
+                <input type="number" min="0" step="0.25" inputMode="decimal" value={trackerValues.sleep} onChange={(event) => updateTracker("sleep", event.target.value)} placeholder="—" aria-label="Schlaf in Stunden" className="h-9 w-full bg-transparent text-lg font-semibold text-ink outline-none placeholder:text-[#c4c8c0]" />
+              </label>
+              <label className="grid gap-1.5 rounded-2xl border border-line bg-white p-3">
+                <span className="text-xs font-medium text-muted">Kalorien <span className="text-[10px]">kcal</span></span>
+                <input type="number" min="0" step="1" inputMode="numeric" value={trackerValues.kcal} onChange={(event) => updateTracker("kcal", event.target.value)} placeholder="—" aria-label="Kalorien in Kilokalorien" className="h-9 w-full bg-transparent text-lg font-semibold text-ink outline-none placeholder:text-[#c4c8c0]" />
+              </label>
+              <div className="col-span-2 rounded-2xl border border-line bg-white p-3">
+                <p className="mb-2 text-xs font-medium text-muted">Makros <span className="text-[10px]">g</span></p>
+                <div className="grid grid-cols-3 gap-2">
+                  {([
+                    ["protein", "Protein"],
+                    ["carbs", "Kohlenhydrate"],
+                    ["fat", "Fett"],
+                  ] as const).map(([field, label]) => (
+                    <label key={field} className="min-w-0">
+                        <span className="mb-1 block truncate text-[10px] text-muted sm:text-xs">{label}</span>
+                        <input type="number" min="0" step="1" inputMode="numeric" value={trackerValues[field]} onChange={(event) => updateTracker(field, event.target.value)} placeholder="—" aria-label={`${label} in Gramm`} className="h-9 w-full min-w-0 rounded-lg bg-mist px-2 text-sm font-semibold text-ink outline-none placeholder:font-normal placeholder:text-muted focus-visible:ring-2 focus-visible:ring-forest sm:px-3" />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section aria-labelledby="habits-heading" className="rounded-[2rem] border border-line bg-white/80 p-5 shadow-card sm:p-7">
+            <div className="mb-5 flex items-end justify-between px-1">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">{activeDayLabel}</p>
+                <h2 id="habits-heading" className="mt-1 text-2xl font-semibold tracking-tight text-ink">Deine Habits</h2>
+              </div>
+              <span className="pb-1 text-sm font-medium text-muted">{doneCount === habits.length ? "Alles geschafft" : `${habits.length - doneCount} offen`}</span>
+            </div>
+
+            <ul className="space-y-2.5">
+              {habits.map(({ name, detail, Icon }) => {
+                const isDone = completed.includes(name);
+                return (
+                  <li key={name}>
+                    <div className={`flex items-center gap-3 rounded-2xl border p-3 transition-all sm:gap-4 sm:p-3.5 ${isDone ? "border-sage bg-sage/40" : "border-line bg-white hover:border-[#d5d9cf]"}`}>
+                      <span className={`grid size-11 shrink-0 place-items-center rounded-xl transition-colors ${isDone ? "bg-forest text-white" : "bg-mist text-forest"}`}>
+                        <Icon size={20} strokeWidth={1.8} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className={`font-semibold ${isDone ? "text-forest" : "text-ink"}`}>{name}</p>
+                        <p className="mt-0.5 truncate text-xs text-muted sm:text-sm">{detail}</p>
+                      </div>
+                      <Button
+                        variant={isDone ? "done" : "outline"}
+                        size="icon"
+                        aria-label={`${name} ${isDone ? "als offen markieren" : "als erledigt markieren"}`}
+                        aria-pressed={isDone}
+                        onClick={() => toggleHabit(name)}
+                      >
+                        {isDone ? <Check size={18} strokeWidth={2.5} /> : <span className="size-2 rounded-full bg-current opacity-35" />}
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="mt-5 px-1 text-center text-xs text-muted">Ein Tippen genügt, um deinen Fortschritt festzuhalten.</p>
+          </section>
+        </section>
+
+        <section aria-labelledby="week-heading" className="mt-6 rounded-[2rem] border border-line bg-white/80 p-4 shadow-card sm:mt-8 sm:p-7">
+          <div className="mb-5 flex items-end justify-between px-1">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">Letzte sieben Tage</p>
+              <h2 id="week-heading" className="mt-1 text-xl font-semibold tracking-tight text-ink sm:text-2xl">Dein Wochenüberblick</h2>
+            </div>
+            <span className="pb-1 text-right text-[10px] text-muted sm:text-xs">Tag wählen zum Bearbeiten</span>
+          </div>
+
+          {week.length === 0 ? (
+            <p className="py-5 text-center text-sm text-muted">Wochenübersicht wird geladen …</p>
+          ) : (
+            <div className="grid grid-cols-[3.25rem_repeat(7,minmax(0,1fr))] gap-x-1 gap-y-3 sm:gap-x-2 sm:gap-y-4" aria-label="Erledigte Habits der letzten sieben Tage">
+              <span aria-hidden="true" />
+              {week.map((day) => (
+                <button
+                  key={day.key}
+                  type="button"
+                  aria-pressed={activeDayKey === day.key}
+                  aria-label={`${day.weekday}, ${day.dayNumber}. ${day.isToday ? "Heute" : "Tag auswählen"}`}
+                  onClick={() => setSelectedDayKey(day.key)}
+                  className={`flex flex-col items-center gap-1 rounded-xl px-1 py-1 text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest sm:text-xs ${activeDayKey === day.key ? "font-semibold text-forest" : "text-muted hover:text-forest"}`}
+                >
+                  <span>{day.weekday}</span>
+                  <span className={`grid size-6 place-items-center rounded-full ${activeDayKey === day.key ? "bg-forest text-white" : day.isToday ? "bg-sage text-forest" : ""}`}>{day.dayNumber}</span>
+                </button>
+              ))}
+
+              {habits.map(({ name }) => (
+                <div key={name} className="contents">
+                  <span className="flex items-center text-[10px] font-medium text-muted sm:text-xs">{name}</span>
+                  {week.map((day) => {
+                    const isDone = day.completed.includes(name);
+                    return (
+                      <span key={`${day.key}-${name}`} className="flex items-center justify-center">
+                        <span
+                          aria-label={`${name}: ${isDone ? "erledigt" : "offen"} am ${day.dayNumber}.`}
+                          className={`size-2.5 rounded-full sm:size-3 ${isDone ? "bg-forest" : "bg-[#e7e9e1]"}`}
+                          title={`${name} · ${day.weekday}, ${day.dayNumber}. · ${isDone ? "erledigt" : "offen"}`}
+                        />
+                      </span>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section aria-labelledby="tracker-history-heading" className="mt-6 rounded-[2rem] border border-line bg-white/80 p-4 shadow-card sm:mt-8 sm:p-7">
+          <div className="mb-5 flex items-end justify-between px-1">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">Letzte sieben Tage</p>
+              <h2 id="tracker-history-heading" className="mt-1 text-xl font-semibold tracking-tight text-ink sm:text-2xl">Verlauf deiner Tageswerte</h2>
+            </div>
+            <span className="pb-1 text-[10px] text-muted sm:text-xs">Leer = kein Eintrag</span>
+          </div>
+
+          {trackerWeek.length === 0 ? (
+            <p className="py-5 text-center text-sm text-muted">Tageswerte werden geladen …</p>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 sm:gap-4">
+              <MetricTrendCard field="weight" label="Gewicht" unit="kg" week={trackerWeek} />
+              <MetricTrendCard field="sleep" label="Schlaf" unit="Std." week={trackerWeek} />
+              <MetricTrendCard field="kcal" label="Kalorien" unit="kcal" week={trackerWeek} />
+              <MacroTrendCard week={trackerWeek} />
+            </div>
+          )}
+        </section>
+
+        <footer className="mt-8 text-center text-xs text-muted">Ein Tag nach dem anderen.</footer>
+      </div>
+    </main>
+  );
+}
