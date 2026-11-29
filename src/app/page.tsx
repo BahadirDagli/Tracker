@@ -64,6 +64,12 @@ type TrackerWeekDay = {
   values: TrackerValues;
 };
 
+type MonthPoint = {
+  key: string;
+  day: number;
+  value: number | null;
+};
+
 function getDateKey(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
@@ -558,6 +564,116 @@ function MacroTrendCard({ week }: { week: TrackerWeekDay[] }) {
   );
 }
 
+function MonthHabitChart({ points, className = "" }: { points: MonthPoint[]; className?: string }) {
+  const chartLeft = 34;
+  const chartRight = 610;
+  const chartTop = 18;
+  const chartBottom = 148;
+  const step = (chartRight - chartLeft) / Math.max(points.length, 1);
+  const labels = new Set([1, Math.ceil(points.length / 2), points.length]);
+
+  return (
+    <article className={`rounded-[1.5rem] border border-line bg-white p-4 sm:p-5 ${className}`}>
+      <div className="mb-2 flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-ink">Habit-Fortschritt pro Tag</h3>
+          <p className="mt-1 text-[10px] text-muted sm:text-xs">Erledigte Habits von 5 · aktueller Monat</p>
+        </div>
+        <span className="rounded-full bg-sage px-2.5 py-1 text-[10px] font-semibold text-forest">5 Habits</span>
+      </div>
+      {points.some((point) => point.value !== null) ? (
+        <svg viewBox="0 0 640 184" role="img" aria-label="Balkendiagramm erledigter Habits pro Tag" className="h-40 w-full overflow-visible sm:h-48">
+          {[0, 2.5, 5].map((tick) => {
+            const y = chartBottom - (tick / 5) * (chartBottom - chartTop);
+            return (
+              <g key={tick}>
+                <line x1={chartLeft} x2={chartRight} y1={y} y2={y} stroke="#e8e9e2" strokeDasharray={tick === 0 ? undefined : "3 5"} />
+                <text x="5" y={y + 4} fill="#7c827b" fontSize="10">{tick}</text>
+              </g>
+            );
+          })}
+          {points.map((point, index) => {
+            if (point.value === null) return null;
+            const barHeight = Math.max(3, (point.value / 5) * (chartBottom - chartTop));
+            const barWidth = Math.max(2, step * 0.62);
+            const x = chartLeft + index * step + (step - barWidth) / 2;
+            const y = chartBottom - barHeight;
+            return <rect key={point.key} x={x} y={y} width={barWidth} height={barHeight} rx="3" fill="#294b3c"><title>{`${point.day}. · ${point.value} von 5 Habits`}</title></rect>;
+          })}
+          {points.filter((point) => labels.has(point.day)).map((point) => {
+            const x = chartLeft + (point.day - 0.5) * step;
+            return <text key={`label-${point.key}`} x={x} y="172" textAnchor="middle" fill="#7c827b" fontSize="10">{point.day}.</text>;
+          })}
+        </svg>
+      ) : (
+        <p className="grid h-40 place-items-center text-sm text-muted">Für diesen Monat sind noch keine Habit-Einträge vorhanden.</p>
+      )}
+    </article>
+  );
+}
+
+function MonthMetricChart({
+  title,
+  unit,
+  points,
+  color,
+}: {
+  title: string;
+  unit: string;
+  points: MonthPoint[];
+  color: string;
+}) {
+  const chartLeft = 34;
+  const chartRight = 610;
+  const chartTop = 20;
+  const chartBottom = 145;
+  const validPoints = points.filter((point): point is MonthPoint & { value: number } => point.value !== null);
+  const labels = new Set([1, Math.ceil(points.length / 2), points.length]);
+  const values = validPoints.map((point) => point.value);
+  const min = values.length ? Math.min(...values) : 0;
+  const max = values.length ? Math.max(...values) : 1;
+  const spread = max - min || Math.max(Math.abs(max) * 0.08, 1);
+  const low = min - spread * 0.15;
+  const high = max + spread * 0.15;
+  const xAt = (index: number) => chartLeft + (points.length <= 1 ? 0 : index * (chartRight - chartLeft) / (points.length - 1));
+  const yAt = (value: number) => chartBottom - ((value - low) / (high - low)) * (chartBottom - chartTop);
+  const path = points.flatMap((point, index) => point.value === null
+    ? []
+    : [`${validPoints.findIndex((validPoint) => validPoint.key === point.key) === 0 ? "M" : "L"} ${xAt(index)} ${yAt(point.value)}`]).join(" ");
+  const latest = validPoints.at(-1)?.value;
+  const formatValue = (value: number) => new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 }).format(value);
+
+  return (
+    <article className="rounded-[1.5rem] border border-line bg-white p-4 sm:p-5">
+      <div className="mb-2 flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-ink">{title}</h3>
+          <p className="mt-1 text-[10px] text-muted">Monatsverlauf</p>
+        </div>
+        <p className="text-right text-sm font-semibold tabular-nums text-ink">{latest === undefined ? "—" : formatValue(latest)}<span className="ml-1 text-[10px] font-medium text-muted">{unit}</span></p>
+      </div>
+      {validPoints.length ? (
+        <svg viewBox="0 0 640 180" role="img" aria-label={`${title} im Monatsverlauf`} className="h-36 w-full overflow-visible sm:h-40">
+          {[0, 1, 2, 3].map((tick) => {
+            const y = chartTop + tick * (chartBottom - chartTop) / 3;
+            return <line key={tick} x1={chartLeft} x2={chartRight} y1={y} y2={y} stroke="#e8e9e2" strokeDasharray="3 5" />;
+          })}
+          <path d={path} fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+          {validPoints.map((point) => {
+            const index = points.findIndex((candidate) => candidate.key === point.key);
+            return <circle key={point.key} cx={xAt(index)} cy={yAt(point.value)} r="3.5" fill="white" stroke={color} strokeWidth="2"><title>{`${point.day}. · ${formatValue(point.value)} ${unit}`}</title></circle>;
+          })}
+          {points.filter((point) => labels.has(point.day)).map((point) => (
+            <text key={`label-${point.key}`} x={xAt(point.day - 1)} y="169" textAnchor="middle" fill="#7c827b" fontSize="10">{point.day}.</text>
+          ))}
+        </svg>
+      ) : (
+        <p className="grid h-36 place-items-center text-sm text-muted">Noch keine Werte für diesen Monat.</p>
+      )}
+    </article>
+  );
+}
+
 export default function Home() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(!supabaseConfigured);
@@ -742,6 +858,40 @@ export default function Home() {
   const calendarTitle = calendarMonth
     ? new Intl.DateTimeFormat("de-DE", { month: "long", year: "numeric" }).format(calendarDate)
     : "";
+  const monthDateKeys = Array.from({ length: calendarMonth ? calendarDayCount : 0 }, (_, index) =>
+    getDateKey(new Date(calendarYear, calendarMonthIndex, index + 1)),
+  );
+  const loggedHabitDays = monthDateKeys.filter((key) => Object.prototype.hasOwnProperty.call(history.habits, key));
+  const completedHabitCount = loggedHabitDays.reduce((sum, key) => sum + (history.habits[key]?.length ?? 0), 0);
+  const habitCompletionRate = loggedHabitDays.length
+    ? Math.round((completedHabitCount / (loggedHabitDays.length * habits.length)) * 100)
+    : null;
+  const metricValuesForMonth = (field: TrackerField) => monthDateKeys
+    .map((key) => history.trackers[key]?.[field] ?? "")
+    .filter((value) => value.trim() !== "")
+    .map(Number)
+    .filter(Number.isFinite);
+  const metricAverage = (field: TrackerField) => {
+    const values = metricValuesForMonth(field);
+    return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+  };
+  const monthWeightValues = metricValuesForMonth("weight");
+  const monthWeightChange = monthWeightValues.length > 1
+    ? monthWeightValues[monthWeightValues.length - 1] - monthWeightValues[0]
+    : null;
+  const monthHabitPoints: MonthPoint[] = monthDateKeys.map((key, index) => ({
+    key,
+    day: index + 1,
+    value: Object.prototype.hasOwnProperty.call(history.habits, key) ? history.habits[key].length : null,
+  }));
+  const monthMetricPoints = (field: TrackerField): MonthPoint[] => monthDateKeys.map((key, index) => {
+    const rawValue = history.trackers[key]?.[field] ?? "";
+    const value = rawValue.trim() === "" ? null : Number(rawValue);
+    return { key, day: index + 1, value: value !== null && Number.isFinite(value) ? value : null };
+  });
+  const formatMetric = (value: number | null, digits = 1) => value === null
+    ? "—"
+    : new Intl.NumberFormat("de-DE", { maximumFractionDigits: digits }).format(value);
 
   function selectDay(dateKey: string) {
     setSelectedDayKey(dateKey);
@@ -870,6 +1020,46 @@ export default function Home() {
             </div>
           </div>
         )}
+
+        <section aria-labelledby="monthly-overview-heading" className="mb-6 sm:mb-8">
+          <div className="mb-3 flex items-end justify-between gap-3 px-1">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">Dein Fortschritt</p>
+              <h2 id="monthly-overview-heading" className="mt-1 text-xl font-semibold tracking-tight text-ink sm:text-2xl">Monatsübersicht <span className="font-medium capitalize text-muted">{calendarTitle}</span></h2>
+            </div>
+            <span className="hidden text-xs text-muted sm:block">Werte aus deinen gespeicherten Einträgen</span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+            <article className="rounded-2xl border border-line bg-white/80 p-3.5 shadow-card sm:p-4">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted sm:text-xs">Habit-Konstanz</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-forest sm:text-2xl">{habitCompletionRate === null ? "—" : `${habitCompletionRate}%`}</p>
+              <p className="mt-1 text-[10px] text-muted sm:text-xs">{loggedHabitDays.length ? `${completedHabitCount} von ${loggedHabitDays.length * habits.length} möglichen Häkchen` : "Noch keine Einträge"}</p>
+            </article>
+            <article className="rounded-2xl border border-line bg-white/80 p-3.5 shadow-card sm:p-4">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted sm:text-xs">Gewicht zuletzt</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-ink sm:text-2xl">{formatMetric(monthWeightValues.at(-1) ?? null)}<span className="ml-1 text-xs font-medium text-muted">kg</span></p>
+              <p className="mt-1 text-[10px] text-muted sm:text-xs">{monthWeightChange === null ? "Zu wenig Monatswerte für Vergleich" : `${monthWeightChange > 0 ? "+" : ""}${formatMetric(monthWeightChange)} kg seit erstem Eintrag`}</p>
+            </article>
+            <article className="rounded-2xl border border-line bg-white/80 p-3.5 shadow-card sm:p-4">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted sm:text-xs">Schlaf im Schnitt</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-ink sm:text-2xl">{formatMetric(metricAverage("sleep"))}<span className="ml-1 text-xs font-medium text-muted">Std.</span></p>
+              <p className="mt-1 text-[10px] text-muted sm:text-xs">Durchschnitt deiner Schlaf-Einträge</p>
+            </article>
+            <article className="rounded-2xl border border-line bg-white/80 p-3.5 shadow-card sm:p-4">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted sm:text-xs">Kalorien im Schnitt</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-ink sm:text-2xl">{formatMetric(metricAverage("kcal"), 0)}<span className="ml-1 text-xs font-medium text-muted">kcal</span></p>
+              <p className="mt-1 text-[10px] text-muted sm:text-xs">Durchschnitt deiner Tageswerte</p>
+            </article>
+          </div>
+
+          <div className="mt-3 grid gap-2.5 sm:gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <MonthHabitChart points={monthHabitPoints} className="xl:col-span-3" />
+            <MonthMetricChart title="Gewicht" unit="kg" points={monthMetricPoints("weight")} color="#294b3c" />
+            <MonthMetricChart title="Schlaf" unit="Std." points={monthMetricPoints("sleep")} color="#68876f" />
+            <MonthMetricChart title="Kalorien" unit="kcal" points={monthMetricPoints("kcal")} color="#9cae64" />
+          </div>
+        </section>
 
         <section id="heute" className="grid gap-6 lg:grid-cols-[1.05fr_0.95fr] lg:gap-8">
           <section aria-labelledby="tracker-heading" className="rounded-[2rem] border border-line bg-white/80 p-5 shadow-card sm:p-7">
