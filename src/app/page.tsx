@@ -5,6 +5,8 @@ import type { User } from "@supabase/supabase-js";
 import {
   BedDouble,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Dumbbell,
   Footprints,
   Pill,
@@ -24,6 +26,7 @@ const habits = [
 const storageKey = "daymark-habits";
 const changeEvent = "daymark-habits-change";
 const emptySnapshot = "[]";
+const emptyHistorySnapshot = '{"habits":{},"trackers":{}}';
 const habitNames = new Set(habits.map(({ name }) => name));
 let memoryDays: Record<string, string[]> = {};
 const trackerStorageKey = "daymark-trackers";
@@ -65,6 +68,10 @@ function getDateKey(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function getMonthKey(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
 function normalizeHabits(value: unknown) {
@@ -113,6 +120,10 @@ function getStoredDays() {
   } catch {
     return memoryDays;
   }
+}
+
+function getHistorySnapshot() {
+  return JSON.stringify({ habits: getStoredDays(), trackers: getStoredTrackerDays() });
 }
 
 function getWeekSnapshot() {
@@ -560,6 +571,12 @@ export default function Home() {
   const [cloudError, setCloudError] = useState("");
   const [syncAttempt, setSyncAttempt] = useState(0);
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
+  const [calendarMonth, setCalendarMonth] = useState("");
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => setCalendarMonth(getMonthKey(new Date())));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   useEffect(() => {
     if (!supabase) return;
@@ -691,22 +708,53 @@ export default function Home() {
     () => emptySnapshot,
   );
   const week = JSON.parse(weekSnapshot) as WeekDay[];
-  const activeDayKey = selectedDayKey ?? week.find((day) => day.isToday)?.key ?? "";
-  const activeDay = week.find((day) => day.key === activeDayKey);
-  const activeDayLabel = activeDay?.isToday
-    ? "Heute"
-    : activeDay
-      ? `${activeDay.weekday}, ${activeDay.dayNumber}.`
-      : "Heute";
-  const completed = activeDay?.completed ?? [];
-  const doneCount = completed.length;
+  const todayKey = week.find((day) => day.isToday)?.key ?? "";
+  const activeDayKey = selectedDayKey ?? todayKey;
   const trackerWeekSnapshot = useSyncExternalStore(
     subscribeToCompleted,
     getTrackerWeekSnapshot,
     () => emptySnapshot,
   );
   const trackerWeek = JSON.parse(trackerWeekSnapshot) as TrackerWeekDay[];
-  const trackerValues = trackerWeek.find((day) => day.key === activeDayKey)?.values ?? emptyTrackerValues;
+  const historySnapshot = useSyncExternalStore(
+    subscribeToCompleted,
+    getHistorySnapshot,
+    () => emptyHistorySnapshot,
+  );
+  const history = JSON.parse(historySnapshot) as {
+    habits: Record<string, string[]>;
+    trackers: Record<string, TrackerValues>;
+  };
+  const selectedDate = new Date(activeDayKey ? `${activeDayKey}T12:00:00` : "2000-01-01T12:00:00");
+  const activeDayLabel = activeDayKey !== "" && activeDayKey === todayKey
+    ? "Heute"
+    : activeDayKey
+      ? new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "numeric", month: "short" }).format(selectedDate)
+      : "Heute";
+  const completed = history.habits[activeDayKey] ?? [];
+  const doneCount = completed.length;
+  const trackerValues = history.trackers[activeDayKey] ?? emptyTrackerValues;
+  const calendarDate = new Date(`${calendarMonth || "2000-01"}-01T12:00:00`);
+  const calendarYear = calendarDate.getFullYear();
+  const calendarMonthIndex = calendarDate.getMonth();
+  const calendarDayCount = new Date(calendarYear, calendarMonthIndex + 1, 0).getDate();
+  const calendarStartOffset = (new Date(calendarYear, calendarMonthIndex, 1).getDay() + 6) % 7;
+  const calendarTitle = calendarMonth
+    ? new Intl.DateTimeFormat("de-DE", { month: "long", year: "numeric" }).format(calendarDate)
+    : "";
+
+  function selectDay(dateKey: string) {
+    setSelectedDayKey(dateKey);
+    setCalendarMonth(dateKey.slice(0, 7));
+  }
+
+  function changeCalendarMonth(offset: number) {
+    const nextMonth = new Date(calendarYear, calendarMonthIndex + offset, 1);
+    const currentSelection = selectedDayKey ? Number(selectedDayKey.slice(8, 10)) : new Date().getDate();
+    const nextDay = Math.min(currentSelection, new Date(nextMonth.getFullYear(), nextMonth.getMonth() + 1, 0).getDate());
+    setCalendarMonth(getMonthKey(nextMonth));
+    setSelectedDayKey(getDateKey(new Date(nextMonth.getFullYear(), nextMonth.getMonth(), nextDay)));
+  }
 
   function toggleHabit(name: string) {
     if (!activeDayKey) return;
@@ -904,6 +952,54 @@ export default function Home() {
           </section>
         </section>
 
+        <section aria-labelledby="calendar-heading" className="mt-6 rounded-[2rem] border border-line bg-white/80 p-4 shadow-card sm:mt-8 sm:p-7">
+          <div className="mb-5 flex items-center justify-between gap-3 px-1">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">Tage auswählen und bearbeiten</p>
+              <h2 id="calendar-heading" className="mt-1 text-xl font-semibold tracking-tight text-ink sm:text-2xl">Kalender</h2>
+            </div>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => changeCalendarMonth(-1)} disabled={!calendarMonth} aria-label="Vorheriger Monat" className="grid size-9 place-items-center rounded-full border border-line bg-white text-ink transition-colors hover:bg-mist disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest">
+                <ChevronLeft size={18} />
+              </button>
+              <span aria-live="polite" className="min-w-28 text-center text-sm font-semibold capitalize text-ink sm:min-w-36 sm:text-base">{calendarTitle || "Lädt …"}</span>
+              <button type="button" onClick={() => changeCalendarMonth(1)} disabled={!calendarMonth} aria-label="Nächster Monat" className="grid size-9 place-items-center rounded-full border border-line bg-white text-ink transition-colors hover:bg-mist disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest">
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1 sm:gap-2" aria-label={`Kalender ${calendarTitle}`}>
+            {["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((weekday) => (
+              <span key={weekday} className="pb-2 text-center text-[10px] font-semibold uppercase tracking-wide text-muted sm:text-xs">{weekday}</span>
+            ))}
+            {calendarMonth && Array.from({ length: calendarStartOffset }, (_, index) => (
+              <span key={`blank-${calendarMonth}-${index}`} aria-hidden="true" />
+            ))}
+            {calendarMonth && Array.from({ length: calendarDayCount }, (_, index) => {
+              const date = new Date(calendarYear, calendarMonthIndex, index + 1);
+              const dateKey = getDateKey(date);
+              const dayHabits = history.habits[dateKey] ?? [];
+              const isSelected = activeDayKey === dateKey;
+              const isToday = dateKey === todayKey;
+              return (
+                <button
+                  key={dateKey}
+                  type="button"
+                  aria-pressed={isSelected}
+                  aria-label={`${index + 1}. ${calendarTitle}: ${dayHabits.length} von ${habits.length} Habits erledigt`}
+                  onClick={() => selectDay(dateKey)}
+                  className={`flex min-h-12 flex-col items-center justify-center rounded-xl border px-1 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest sm:min-h-16 ${isSelected ? "border-forest bg-forest text-white" : isToday ? "border-sage bg-sage/60 text-forest" : "border-transparent bg-white/50 text-ink hover:border-line hover:bg-white"}`}
+                >
+                  <span className="text-xs font-semibold sm:text-sm">{index + 1}</span>
+                  <span className={`mt-0.5 text-[8px] tabular-nums sm:text-[10px] ${isSelected ? "text-white/80" : "text-muted"}`}>{dayHabits.length ? `${dayHabits.length}/${habits.length}` : " "}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-3 text-center text-[10px] text-muted sm:text-xs">Erledigte Habits pro Tag · Ein Datum antippen, um es oben zu bearbeiten.</p>
+        </section>
+
         <section aria-labelledby="week-heading" className="mt-6 rounded-[2rem] border border-line bg-white/80 p-4 shadow-card sm:mt-8 sm:p-7">
           <div className="mb-5 flex items-end justify-between px-1">
             <div>
@@ -924,7 +1020,7 @@ export default function Home() {
                   type="button"
                   aria-pressed={activeDayKey === day.key}
                   aria-label={`${day.weekday}, ${day.dayNumber}. ${day.isToday ? "Heute" : "Tag auswählen"}`}
-                  onClick={() => setSelectedDayKey(day.key)}
+                  onClick={() => selectDay(day.key)}
                   className={`flex flex-col items-center gap-1 rounded-xl px-1 py-1 text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest sm:text-xs ${activeDayKey === day.key ? "font-semibold text-forest" : "text-muted hover:text-forest"}`}
                 >
                   <span>{day.weekday}</span>
