@@ -271,13 +271,14 @@ function clearLocalHistories() {
   window.dispatchEvent(new Event(changeEvent));
 }
 
-async function loadAndMigrateCloudHistory(userId: string) {
+async function loadAndMigrateCloudHistory(userId: string, signal: AbortSignal) {
   if (!supabase) throw new Error("Supabase ist nicht konfiguriert.");
 
   const { data, error } = await supabase
     .from("daily_entries")
     .select("log_date, completed_habits, weight, sleep, kcal, protein, carbs, fat")
-    .order("log_date", { ascending: true });
+    .order("log_date", { ascending: true })
+    .abortSignal(signal);
   if (error) throw error;
 
   const remoteRows = (data ?? []) as unknown as CloudDailyEntry[];
@@ -318,7 +319,8 @@ async function loadAndMigrateCloudHistory(userId: string) {
     if (rowsToUpload.length > 0) {
     const { error: uploadError } = await supabase
       .from("daily_entries")
-        .upsert(rowsToUpload, { onConflict: "user_id,log_date" });
+        .upsert(rowsToUpload, { onConflict: "user_id,log_date" })
+        .abortSignal(signal);
     if (uploadError) throw uploadError;
     localOnlyRows.forEach((row) => clearPendingSyncDate(userId, row.log_date));
   }
@@ -556,20 +558,12 @@ export default function Home() {
   const [authError, setAuthError] = useState("");
   const [syncStatus, setSyncStatus] = useState(supabaseConfigured ? "checking" : "local");
   const [cloudError, setCloudError] = useState("");
+  const [syncAttempt, setSyncAttempt] = useState(0);
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (!supabase) return;
     let mounted = true;
-
-    supabase.auth.getSession().then(({ data, error }) => {
-      if (!mounted) return;
-      if (error) setAuthError(error.message);
-      const sessionUser = data.session?.user ?? null;
-      setUser(sessionUser);
-      setAuthReady(true);
-      setSyncStatus(sessionUser ? "syncing" : "signed-out");
-    });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (!mounted) return;
@@ -577,7 +571,9 @@ export default function Home() {
       setUser((current) => current?.id === sessionUser?.id ? current : sessionUser);
       setAuthReady(true);
       if (event === "SIGNED_IN" || event === "INITIAL_SESSION") {
+        setCloudError("");
         setSyncStatus(sessionUser ? "syncing" : "signed-out");
+        if (sessionUser) setSyncAttempt((attempt) => attempt + 1);
       }
       if (event === "SIGNED_OUT" || !sessionUser) {
         setSyncStatus("signed-out");
@@ -598,7 +594,10 @@ export default function Home() {
     }
 
     let cancelled = false;
-    loadAndMigrateCloudHistory(user.id)
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 15_000);
+
+    loadAndMigrateCloudHistory(user.id, controller.signal)
       .then(() => {
         if (cancelled) return;
         activeCloudUserId = user.id;
@@ -608,15 +607,24 @@ export default function Home() {
       .catch((error: unknown) => {
         if (cancelled) return;
         activeCloudUserId = null;
-        setCloudError(error instanceof Error ? error.message : "Cloud-Synchronisierung fehlgeschlagen.");
+        setCloudError(
+          controller.signal.aborted
+            ? "Die Anfrage hat zu lange gedauert. Prüfe deine Verbindung und versuche es erneut."
+            : error instanceof Error ? error.message : "Cloud-Synchronisierung fehlgeschlagen.",
+        );
         setSyncStatus("error");
+      })
+      .finally(() => {
+        window.clearTimeout(timeoutId);
       });
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timeoutId);
+      controller.abort();
       if (activeCloudUserId === user.id) activeCloudUserId = null;
     };
-  }, [user]);
+  }, [user, syncAttempt]);
 
   async function handleAuthSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -715,6 +723,13 @@ export default function Home() {
     watchCloudWrite(saveTrackerValue(activeDayKey, field, value));
   }
 
+  function retryCloudSync() {
+    if (!user) return;
+    setCloudError("");
+    setSyncStatus("syncing");
+    setSyncAttempt((attempt) => attempt + 1);
+  }
+
   if (process.env.NODE_ENV === "production" && !supabaseConfigured) {
     return (
       <main className="grid min-h-screen place-items-center px-5 py-10">
@@ -768,14 +783,6 @@ export default function Home() {
     );
   }
 
-  if (supabaseConfigured && user && syncStatus === "syncing") {
-    return (
-      <main className="grid min-h-screen place-items-center px-5 py-10">
-        <p className="text-sm text-muted">Deine Daten werden synchronisiert …</p>
-      </main>
-    );
-  }
-
   return (
     <main className="min-h-screen px-5 py-8 sm:px-8 sm:py-12">
       <div className="mx-auto w-full max-w-5xl">
@@ -790,7 +797,7 @@ export default function Home() {
             {user ? (
               <>
                 <span className="hidden max-w-40 truncate text-xs text-muted sm:block">{user.email}</span>
-                <span className="rounded-full border border-line bg-white/70 px-3 py-2 text-[10px] font-medium text-forest sm:px-4 sm:text-xs">{syncStatus === "error" ? "Sync-Fehler" : syncStatus === "saving" ? "Speichert …" : "Synchronisiert"}</span>
+                <span className="rounded-full border border-line bg-white/70 px-3 py-2 text-[10px] font-medium text-forest sm:px-4 sm:text-xs">{syncStatus === "error" ? "Sync-Fehler" : syncStatus === "saving" ? "Speichert …" : syncStatus === "syncing" || syncStatus === "checking" ? "Synchronisiert …" : "Synchronisiert"}</span>
                 <button type="button" onClick={handleSignOut} className="rounded-full border border-line bg-white/70 px-3 py-2 text-[10px] font-medium text-muted hover:text-ink sm:text-xs">Abmelden</button>
               </>
             ) : (
@@ -799,9 +806,20 @@ export default function Home() {
           </div>
         </header>
 
+        {syncStatus === "syncing" && (
+          <div role="status" className="mb-6 rounded-2xl border border-line bg-white/70 px-4 py-3 text-sm text-muted">
+            Deine Daten werden im Hintergrund synchronisiert. Du kannst das Dashboard schon verwenden.
+          </div>
+        )}
+
         {syncStatus === "error" && cloudError && (
           <div role="alert" className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            Cloud-Synchronisierung fehlgeschlagen. Änderungen bleiben vorerst auf diesem Gerät. {cloudError}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span>Cloud-Synchronisierung fehlgeschlagen. Änderungen bleiben vorerst auf diesem Gerät. {cloudError}</span>
+              <button type="button" onClick={retryCloudSync} className="shrink-0 rounded-full border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100">
+                Erneut versuchen
+              </button>
+            </div>
           </div>
         )}
 
