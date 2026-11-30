@@ -591,7 +591,7 @@ function MonthHabitChart({
         </div>
         <span className="rounded-full bg-sage px-2.5 py-1 text-[10px] font-semibold text-forest">5 Habits</span>
       </div>
-      <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+      <div className="mx-auto grid w-full max-w-[350px] grid-cols-7 gap-1">
         {["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((weekday) => <span key={weekday} className="pb-1 text-center text-[10px] font-medium text-muted">{weekday}</span>)}
         {Array.from({ length: startOffset }, (_, index) => <span key={`empty-${index}`} aria-hidden="true" />)}
         {points.map((point) => {
@@ -600,9 +600,9 @@ function MonthHabitChart({
           const isSelected = point.key === selectedKey;
           const description = count === null ? `${point.day}. · keine Einträge` : `${point.day}. · ${count} von 5 Habits erledigt`;
           return (
-            <button key={point.key} type="button" onClick={() => onSelectDay(point.key)} aria-label={`${description}. Tag auswählen`} aria-pressed={isSelected} title={description} className={`flex aspect-square min-h-10 flex-col items-center justify-center rounded-lg border text-[10px] transition hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest ${color} ${count !== null && count >= 4 ? "text-white" : "text-ink"} ${isSelected ? "ring-2 ring-forest ring-offset-1" : ""}`}>
+            <button key={point.key} type="button" onClick={() => onSelectDay(point.key)} aria-label={`${description}. Tag auswählen`} aria-pressed={isSelected} title={description} className={`flex aspect-square min-h-0 flex-col items-center justify-center rounded-md border text-[9px] leading-tight transition hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest ${color} ${count !== null && count >= 4 ? "text-white" : "text-ink"} ${isSelected ? "ring-2 ring-forest ring-offset-1" : ""}`}>
               <span className="font-semibold">{point.day}</span>
-              <span className="text-[8px] opacity-80">{count === null ? "·" : `${count}/5`}</span>
+              <span className="text-[7px] opacity-80">{count === null ? "·" : `${count}/5`}</span>
             </button>
           );
         })}
