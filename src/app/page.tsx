@@ -67,8 +67,11 @@ type TrackerWeekDay = {
 type MonthPoint = {
   key: string;
   day: number;
+  label?: string;
   value: number | null;
 };
+
+type GraphRange = "week" | "month" | "quarter";
 
 function getDateKey(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -564,13 +567,20 @@ function MacroTrendCard({ week }: { week: TrackerWeekDay[] }) {
   );
 }
 
-function MonthHabitChart({ points, className = "" }: { points: MonthPoint[]; className?: string }) {
-  const chartLeft = 34;
-  const chartRight = 610;
-  const chartTop = 18;
-  const chartBottom = 148;
-  const step = (chartRight - chartLeft) / Math.max(points.length, 1);
-  const labels = new Set([1, Math.ceil(points.length / 2), points.length]);
+function MonthHabitChart({
+  points,
+  className = "",
+  selectedKey,
+  onSelectDay,
+  startOffset,
+}: {
+  points: MonthPoint[];
+  className?: string;
+  selectedKey: string;
+  onSelectDay: (key: string) => void;
+  startOffset: number;
+}) {
+  const heatColors = ["bg-stone-100", "bg-emerald-100", "bg-emerald-200", "bg-emerald-400", "bg-emerald-600", "bg-forest"];
 
   return (
     <article className={`rounded-[1.5rem] border border-line bg-white p-4 sm:p-5 ${className}`}>
@@ -581,33 +591,25 @@ function MonthHabitChart({ points, className = "" }: { points: MonthPoint[]; cla
         </div>
         <span className="rounded-full bg-sage px-2.5 py-1 text-[10px] font-semibold text-forest">5 Habits</span>
       </div>
-      {points.some((point) => point.value !== null) ? (
-        <svg viewBox="0 0 640 184" role="img" aria-label="Balkendiagramm erledigter Habits pro Tag" className="h-40 w-full overflow-visible sm:h-48">
-          {[0, 2.5, 5].map((tick) => {
-            const y = chartBottom - (tick / 5) * (chartBottom - chartTop);
-            return (
-              <g key={tick}>
-                <line x1={chartLeft} x2={chartRight} y1={y} y2={y} stroke="#e8e9e2" strokeDasharray={tick === 0 ? undefined : "3 5"} />
-                <text x="5" y={y + 4} fill="#7c827b" fontSize="10">{tick}</text>
-              </g>
-            );
-          })}
-          {points.map((point, index) => {
-            if (point.value === null) return null;
-            const barHeight = Math.max(3, (point.value / 5) * (chartBottom - chartTop));
-            const barWidth = Math.max(2, step * 0.62);
-            const x = chartLeft + index * step + (step - barWidth) / 2;
-            const y = chartBottom - barHeight;
-            return <rect key={point.key} x={x} y={y} width={barWidth} height={barHeight} rx="3" fill="#294b3c"><title>{`${point.day}. · ${point.value} von 5 Habits`}</title></rect>;
-          })}
-          {points.filter((point) => labels.has(point.day)).map((point) => {
-            const x = chartLeft + (point.day - 0.5) * step;
-            return <text key={`label-${point.key}`} x={x} y="172" textAnchor="middle" fill="#7c827b" fontSize="10">{point.day}.</text>;
-          })}
-        </svg>
-      ) : (
-        <p className="grid h-40 place-items-center text-sm text-muted">Für diesen Monat sind noch keine Habit-Einträge vorhanden.</p>
-      )}
+      <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+        {["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((weekday) => <span key={weekday} className="pb-1 text-center text-[10px] font-medium text-muted">{weekday}</span>)}
+        {Array.from({ length: startOffset }, (_, index) => <span key={`empty-${index}`} aria-hidden="true" />)}
+        {points.map((point) => {
+          const count = point.value;
+          const color = count === null ? "bg-stone-50 border-line" : heatColors[Math.max(0, Math.min(5, count))];
+          const isSelected = point.key === selectedKey;
+          const description = count === null ? `${point.day}. · keine Einträge` : `${point.day}. · ${count} von 5 Habits erledigt`;
+          return (
+            <button key={point.key} type="button" onClick={() => onSelectDay(point.key)} aria-label={`${description}. Tag auswählen`} aria-pressed={isSelected} title={description} className={`flex aspect-square min-h-10 flex-col items-center justify-center rounded-lg border text-[10px] transition hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest ${color} ${count !== null && count >= 4 ? "text-white" : "text-ink"} ${isSelected ? "ring-2 ring-forest ring-offset-1" : ""}`}>
+              <span className="font-semibold">{point.day}</span>
+              <span className="text-[8px] opacity-80">{count === null ? "·" : `${count}/5`}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="mt-3 flex items-center justify-end gap-1.5 text-[10px] text-muted" aria-label="Legende: weniger bis mehr erledigte Habits">
+        <span>Weniger</span>{heatColors.map((color) => <span key={color} className={`size-3 rounded-sm ${color}`} />)}<span>Mehr</span>
+      </div>
     </article>
   );
 }
@@ -617,11 +619,13 @@ function MonthMetricChart({
   unit,
   points,
   color,
+  rangeLabel,
 }: {
   title: string;
   unit: string;
   points: MonthPoint[];
   color: string;
+  rangeLabel: string;
 }) {
   const chartLeft = 34;
   const chartRight = 610;
@@ -641,6 +645,7 @@ function MonthMetricChart({
     ? []
     : [`${validPoints.findIndex((validPoint) => validPoint.key === point.key) === 0 ? "M" : "L"} ${xAt(index)} ${yAt(point.value)}`]).join(" ");
   const latest = validPoints.at(-1)?.value;
+  const average = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
   const formatValue = (value: number) => new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 }).format(value);
 
   return (
@@ -648,12 +653,12 @@ function MonthMetricChart({
       <div className="mb-2 flex items-start justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-ink">{title}</h3>
-          <p className="mt-1 text-[10px] text-muted">Monatsverlauf</p>
+          <p className="mt-1 text-[10px] text-muted">{rangeLabel}</p>
         </div>
-        <p className="text-right text-sm font-semibold tabular-nums text-ink">{latest === undefined ? "—" : formatValue(latest)}<span className="ml-1 text-[10px] font-medium text-muted">{unit}</span></p>
+        <div className="text-right"><p className="text-sm font-semibold tabular-nums text-ink">Ø {average === null ? "—" : formatValue(average)}<span className="ml-1 text-[10px] font-medium text-muted">{unit}</span></p><p className="mt-0.5 text-[10px] tabular-nums text-muted">Zuletzt {latest === undefined ? "—" : formatValue(latest)} {unit}</p></div>
       </div>
       {validPoints.length ? (
-        <svg viewBox="0 0 640 180" role="img" aria-label={`${title} im Monatsverlauf`} className="h-36 w-full overflow-visible sm:h-40">
+        <svg viewBox="0 0 640 180" role="img" aria-label={`${title}: ${rangeLabel}, Durchschnitt ${average === null ? "keine Werte" : `${formatValue(average)} ${unit}`}`} className="h-36 w-full overflow-visible sm:h-40">
           {[0, 1, 2, 3].map((tick) => {
             const y = chartTop + tick * (chartBottom - chartTop) / 3;
             return <line key={tick} x1={chartLeft} x2={chartRight} y1={y} y2={y} stroke="#e8e9e2" strokeDasharray="3 5" />;
@@ -664,11 +669,11 @@ function MonthMetricChart({
             return <circle key={point.key} cx={xAt(index)} cy={yAt(point.value)} r="3.5" fill="white" stroke={color} strokeWidth="2"><title>{`${point.day}. · ${formatValue(point.value)} ${unit}`}</title></circle>;
           })}
           {points.filter((point) => labels.has(point.day)).map((point) => (
-            <text key={`label-${point.key}`} x={xAt(point.day - 1)} y="169" textAnchor="middle" fill="#7c827b" fontSize="10">{point.day}.</text>
+            <text key={`label-${point.key}`} x={xAt(points.findIndex((candidate) => candidate.key === point.key))} y="169" textAnchor="middle" fill="#7c827b" fontSize="10">{point.label ?? `${point.day}.`}</text>
           ))}
         </svg>
       ) : (
-        <p className="grid h-36 place-items-center text-sm text-muted">Noch keine Werte für diesen Monat.</p>
+        <p className="grid h-36 place-items-center text-sm text-muted">Noch keine Werte für diesen Zeitraum.</p>
       )}
     </article>
   );
@@ -688,6 +693,7 @@ export default function Home() {
   const [syncAttempt, setSyncAttempt] = useState(0);
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
   const [calendarMonth, setCalendarMonth] = useState("");
+  const [graphRange, setGraphRange] = useState<GraphRange>("month");
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => setCalendarMonth(getMonthKey(new Date())));
@@ -884,10 +890,21 @@ export default function Home() {
     day: index + 1,
     value: Object.prototype.hasOwnProperty.call(history.habits, key) ? history.habits[key].length : null,
   }));
-  const monthMetricPoints = (field: TrackerField): MonthPoint[] => monthDateKeys.map((key, index) => {
+  const graphRangeDays: Record<GraphRange, number> = { week: 7, month: 30, quarter: 90 };
+  const graphRangeLabels: Record<GraphRange, string> = { week: "Letzte 7 Tage", month: "Letzte 30 Tage", quarter: "Letzte 90 Tage" };
+  const graphEndDate = new Date(`${activeDayKey || todayKey || `${calendarMonth || "2000-01"}-01`}T12:00:00`);
+  const graphDateKeys = Array.from({ length: graphRangeDays[graphRange] }, (_, index) => {
+    const date = new Date(graphEndDate.getFullYear(), graphEndDate.getMonth(), graphEndDate.getDate() - graphRangeDays[graphRange] + index + 1);
+    return getDateKey(date);
+  });
+  const graphMetricPoints = (field: TrackerField): MonthPoint[] => graphDateKeys.map((key, index) => {
+    const date = new Date(`${key}T12:00:00`);
     const rawValue = history.trackers[key]?.[field] ?? "";
     const value = rawValue.trim() === "" ? null : Number(rawValue);
-    return { key, day: index + 1, value: value !== null && Number.isFinite(value) ? value : null };
+    const label = graphRange === "week"
+      ? new Intl.DateTimeFormat("de-DE", { weekday: "short" }).format(date)
+      : graphRange === "month" ? String(date.getDate()) : new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit" }).format(date);
+    return { key, day: index + 1, label, value: value !== null && Number.isFinite(value) ? value : null };
   });
   const formatMetric = (value: number | null, digits = 1) => value === null
     ? "—"
@@ -1054,10 +1071,18 @@ export default function Home() {
           </div>
 
           <div className="mt-3 grid gap-2.5 sm:gap-3 md:grid-cols-2 xl:grid-cols-3">
-            <MonthHabitChart points={monthHabitPoints} className="xl:col-span-3" />
-            <MonthMetricChart title="Gewicht" unit="kg" points={monthMetricPoints("weight")} color="#294b3c" />
-            <MonthMetricChart title="Schlaf" unit="Std." points={monthMetricPoints("sleep")} color="#68876f" />
-            <MonthMetricChart title="Kalorien" unit="kcal" points={monthMetricPoints("kcal")} color="#9cae64" />
+            <MonthHabitChart points={monthHabitPoints} className="xl:col-span-3" selectedKey={activeDayKey} onSelectDay={selectDay} startOffset={calendarStartOffset} />
+            <div className="flex flex-wrap items-center justify-between gap-2 md:col-span-2 xl:col-span-3">
+              <p className="text-xs font-medium text-muted">Verlauf bis {activeDayLabel.toLowerCase()}</p>
+              <div role="group" aria-label="Zeitraum für Diagramme" className="inline-flex rounded-full border border-line bg-white p-1">
+                {([ ["week", "1 Woche"], ["month", "1 Monat"], ["quarter", "3 Monate"] ] as const).map(([range, label]) => (
+                  <button key={range} type="button" aria-pressed={graphRange === range} onClick={() => setGraphRange(range)} className={`rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest ${graphRange === range ? "bg-forest text-white" : "text-muted hover:bg-mist hover:text-ink"}`}>{label}</button>
+                ))}
+              </div>
+            </div>
+            <MonthMetricChart title="Gewicht" unit="kg" points={graphMetricPoints("weight")} color="#294b3c" rangeLabel={graphRangeLabels[graphRange]} />
+            <MonthMetricChart title="Schlaf" unit="Std." points={graphMetricPoints("sleep")} color="#68876f" rangeLabel={graphRangeLabels[graphRange]} />
+            <MonthMetricChart title="Kalorien" unit="kcal" points={graphMetricPoints("kcal")} color="#9cae64" rangeLabel={graphRangeLabels[graphRange]} />
           </div>
         </section>
 
