@@ -4,13 +4,18 @@ import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react
 import type { User } from "@supabase/supabase-js";
 import {
   BedDouble,
+  CalendarDays,
+  CalendarRange,
   Check,
   ChevronLeft,
   ChevronRight,
   Dumbbell,
   Footprints,
+  ListTodo,
   Pill,
+  Plus,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { supabase, supabaseConfigured } from "@/lib/supabase";
@@ -26,9 +31,12 @@ const habits = [
 const storageKey = "daymark-habits";
 const changeEvent = "daymark-habits-change";
 const emptySnapshot = "[]";
-const emptyHistorySnapshot = '{"habits":{},"trackers":{}}';
+const emptyHistorySnapshot = '{"habits":{},"trackers":{},"todos":[],"todosCloudReady":false}';
 const habitNames = new Set(habits.map(({ name }) => name));
 let memoryDays: Record<string, string[]> = {};
+const todoStorageKey = "daymark-todos";
+let memoryTodos: TodoItem[] = [];
+let cloudTodosReady = false;
 const trackerStorageKey = "daymark-trackers";
 const cloudUserStorageKey = "daymark-cloud-user";
 const pendingSyncStorageKey = "daymark-pending-sync";
@@ -73,6 +81,18 @@ type MonthPoint = {
 
 type GraphRange = "week" | "month" | "quarter";
 
+type TodoScope = "day" | "week";
+
+type TodoItem = {
+  id: string;
+  title: string;
+  scope: TodoScope;
+  dateKey: string | null;
+  weekStart: string | null;
+  completed: boolean;
+  createdAt: string;
+};
+
 function getDateKey(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
@@ -81,6 +101,51 @@ function getDateKey(date: Date) {
 
 function getMonthKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function getIsoWeekValue(dateKey: string) {
+  const date = new Date(`${dateKey}T12:00:00`);
+  const mondayOffset = (date.getDay() + 6) % 7;
+  const thursday = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 3 - mondayOffset);
+  const weekYear = thursday.getFullYear();
+  const januaryFourth = new Date(weekYear, 0, 4);
+  const firstMonday = new Date(weekYear, 0, januaryFourth.getDate() - ((januaryFourth.getDay() + 6) % 7));
+  const weekNumber = 1 + Math.round((new Date(weekYear, thursday.getMonth(), thursday.getDate()).getTime() - firstMonday.getTime()) / 604_800_000);
+  return `${weekYear}-W${String(weekNumber).padStart(2, "0")}`;
+}
+
+function getIsoWeekStart(weekValue: string) {
+  const match = /^(\d{4})-W(\d{2})$/.exec(weekValue);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const week = Number(match[2]);
+  if (week < 1 || week > 53) return null;
+  const januaryFourth = new Date(year, 0, 4);
+  const start = new Date(year, 0, januaryFourth.getDate() - ((januaryFourth.getDay() + 6) % 7) + (week - 1) * 7);
+  if (getIsoWeekValue(getDateKey(start)) !== weekValue) return null;
+  return getDateKey(start);
+}
+
+function formatIsoWeek(weekStart: string) {
+  const value = getIsoWeekValue(weekStart);
+  const [, year, week] = /^(\d{4})-W(\d{2})$/.exec(value) ?? [];
+  return `KW ${week ?? "—"} / ${year ?? "—"}`;
+}
+
+function normalizeTodos(value: unknown): TodoItem[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry): TodoItem[] => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const item = entry as Record<string, unknown>;
+    if (typeof item.id !== "string" || typeof item.title !== "string" || !item.title.trim()) return [];
+    if (item.scope === "day" && typeof item.dateKey === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.dateKey)) {
+      return [{ id: item.id, title: item.title.trim().slice(0, 160), scope: "day", dateKey: item.dateKey, weekStart: null, completed: item.completed === true, createdAt: typeof item.createdAt === "string" ? item.createdAt : "" }];
+    }
+    if (item.scope === "week" && typeof item.weekStart === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.weekStart)) {
+      return [{ id: item.id, title: item.title.trim().slice(0, 160), scope: "week", dateKey: null, weekStart: item.weekStart, completed: item.completed === true, createdAt: typeof item.createdAt === "string" ? item.createdAt : "" }];
+    }
+    return [];
+  });
 }
 
 function normalizeHabits(value: unknown) {
@@ -131,8 +196,19 @@ function getStoredDays() {
   }
 }
 
+function getStoredTodos() {
+  try {
+    const saved = localStorage.getItem(todoStorageKey);
+    if (!saved) return memoryTodos;
+    memoryTodos = normalizeTodos(JSON.parse(saved) as unknown);
+    return memoryTodos;
+  } catch {
+    return memoryTodos;
+  }
+}
+
 function getHistorySnapshot() {
-  return JSON.stringify({ habits: getStoredDays(), trackers: getStoredTrackerDays() });
+  return JSON.stringify({ habits: getStoredDays(), trackers: getStoredTrackerDays(), todos: getStoredTodos(), todosCloudReady: cloudTodosReady });
 }
 
 function getWeekSnapshot() {
@@ -168,6 +244,17 @@ function saveCompleted(dateKey: string, completed: string[]) {
   }
   window.dispatchEvent(new Event(changeEvent));
   return syncCloudDay(dateKey);
+}
+
+function saveTodos(items: TodoItem[]) {
+  memoryTodos = normalizeTodos(items);
+  try {
+    localStorage.setItem(todoStorageKey, JSON.stringify(memoryTodos));
+  } catch {
+    // Aufgaben bleiben in dieser Sitzung nutzbar, falls lokaler Speicher blockiert ist.
+  }
+  window.dispatchEvent(new Event(changeEvent));
+  return Promise.resolve();
 }
 
 function subscribeToCompleted(callback: () => void) {
@@ -241,6 +328,16 @@ type CloudDailyEntry = {
   fat: number | null;
 };
 
+type CloudTodoRow = {
+  id: string;
+  title: string;
+  scope: TodoScope;
+  due_date: string | null;
+  week_start: string | null;
+  is_completed: boolean;
+  created_at: string;
+};
+
 function toNullableNumber(value: string) {
   if (value.trim() === "") return null;
   const numericValue = Number(value);
@@ -262,16 +359,32 @@ function makeCloudEntry(userId: string, dateKey: string) {
   };
 }
 
+function makeCloudTodo(userId: string, item: TodoItem) {
+  return {
+    id: item.id,
+    user_id: userId,
+    title: item.title,
+    scope: item.scope,
+    due_date: item.dateKey,
+    week_start: item.weekStart,
+    is_completed: item.completed,
+    created_at: item.createdAt || new Date().toISOString(),
+  };
+}
+
 function storeLocalHistories(
   habitDays: Record<string, string[]>,
   trackerDays: Record<string, TrackerValues>,
+  todos: TodoItem[],
   userId: string,
 ) {
   memoryDays = habitDays;
   memoryTrackerDays = trackerDays;
+  memoryTodos = todos;
   try {
     localStorage.setItem(storageKey, JSON.stringify({ days: habitDays }));
     localStorage.setItem(trackerStorageKey, JSON.stringify({ days: trackerDays }));
+    localStorage.setItem(todoStorageKey, JSON.stringify(todos));
     localStorage.setItem(cloudUserStorageKey, userId);
   } catch {
     // Die Cloud-Daten bleiben auch nutzbar, wenn der Browser Speicher blockiert.
@@ -282,9 +395,12 @@ function storeLocalHistories(
 function clearLocalHistories() {
   memoryDays = {};
   memoryTrackerDays = {};
+  memoryTodos = [];
+  cloudTodosReady = false;
   try {
     localStorage.removeItem(storageKey);
     localStorage.removeItem(trackerStorageKey);
+    localStorage.removeItem(todoStorageKey);
   } catch {
     // Die Cloud-Kopie bleibt bestehen, wenn lokaler Speicher nicht verfügbar ist.
   }
@@ -293,6 +409,7 @@ function clearLocalHistories() {
 
 async function loadAndMigrateCloudHistory(userId: string, signal: AbortSignal) {
   if (!supabase) throw new Error("Supabase ist nicht konfiguriert.");
+  cloudTodosReady = false;
 
   const { data, error } = await supabase
     .from("daily_entries")
@@ -364,7 +481,50 @@ async function loadAndMigrateCloudHistory(userId: string, signal: AbortSignal) {
     });
   }
 
-  storeLocalHistories(mergedHabits, mergedMetrics, userId);
+  const mergedTodos = await loadAndMigrateCloudTodos(userId, signal, localBelongsToUser);
+  storeLocalHistories(mergedHabits, mergedMetrics, mergedTodos, userId);
+}
+
+async function loadAndMigrateCloudTodos(userId: string, signal: AbortSignal, includeLocal: boolean) {
+  if (!supabase) return [];
+  const localTodos = includeLocal ? getStoredTodos() : [];
+  const { data, error } = await supabase
+    .from("todos")
+    .select("id, title, scope, due_date, week_start, is_completed, created_at")
+    .order("created_at", { ascending: true })
+    .abortSignal(signal);
+  if (error) {
+    if (error.code === "42P01" || error.code === "PGRST205") {
+      cloudTodosReady = false;
+      return localTodos;
+    }
+    throw error;
+  }
+
+  cloudTodosReady = true;
+  const merged = new Map<string, TodoItem>();
+  for (const row of (data ?? []) as unknown as CloudTodoRow[]) {
+    const item = normalizeTodos([{
+      id: row.id,
+      title: row.title,
+      scope: row.scope,
+      dateKey: row.due_date,
+      weekStart: row.week_start,
+      completed: row.is_completed,
+      createdAt: row.created_at,
+    }])[0];
+    if (item) merged.set(item.id, item);
+  }
+  localTodos.forEach((item) => merged.set(item.id, item));
+
+  if (localTodos.length) {
+    const { error: uploadError } = await supabase
+      .from("todos")
+      .upsert(localTodos.map((item) => makeCloudTodo(userId, item)), { onConflict: "id" })
+      .abortSignal(signal);
+    if (uploadError) throw uploadError;
+  }
+  return [...merged.values()].sort((first, second) => first.createdAt.localeCompare(second.createdAt));
 }
 
 function localCacheBelongsToUser(userId: string) {
@@ -426,6 +586,30 @@ function syncCloudDay(dateKey: string): Promise<void> {
     if (cloudChangeVersions[versionKey] === changeVersion) {
       clearPendingSyncDate(userId, dateKey);
     }
+  });
+  return cloudWriteQueue;
+}
+
+function syncCloudTodo(item: TodoItem): Promise<void> {
+  const client = supabase;
+  const userId = activeCloudUserId;
+  if (!client || !userId || !cloudTodosReady) return Promise.resolve();
+  cloudWriteQueue = cloudWriteQueue.catch(() => undefined).then(async () => {
+    if (activeCloudUserId !== userId || !cloudTodosReady) return;
+    const { error } = await client.from("todos").upsert(makeCloudTodo(userId, item), { onConflict: "id" });
+    if (error) throw error;
+  });
+  return cloudWriteQueue;
+}
+
+function removeCloudTodo(id: string): Promise<void> {
+  const client = supabase;
+  const userId = activeCloudUserId;
+  if (!client || !userId || !cloudTodosReady) return Promise.resolve();
+  cloudWriteQueue = cloudWriteQueue.catch(() => undefined).then(async () => {
+    if (activeCloudUserId !== userId || !cloudTodosReady) return;
+    const { error } = await client.from("todos").delete().eq("id", id).eq("user_id", userId);
+    if (error) throw error;
   });
   return cloudWriteQueue;
 }
@@ -567,49 +751,122 @@ function MacroTrendCard({ week }: { week: TrackerWeekDay[] }) {
   );
 }
 
-function MonthHabitChart({
-  points,
-  className = "",
-  selectedKey,
+function TodoListCard({
+  todos,
+  selectedDayKey,
   onSelectDay,
-  startOffset,
+  onAdd,
+  onToggle,
+  onDelete,
+  cloudReady,
+  cloudConfigured,
+  signedIn,
 }: {
-  points: MonthPoint[];
-  className?: string;
-  selectedKey: string;
+  todos: TodoItem[];
+  selectedDayKey: string;
   onSelectDay: (key: string) => void;
-  startOffset: number;
+  onAdd: (item: TodoItem) => void;
+  onToggle: (id: string) => void;
+  onDelete: (id: string) => void;
+  cloudReady: boolean;
+  cloudConfigured: boolean;
+  signedIn: boolean;
 }) {
-  const heatColors = ["bg-stone-100", "bg-emerald-100", "bg-emerald-200", "bg-emerald-400", "bg-emerald-600", "bg-forest"];
+  const [scope, setScope] = useState<TodoScope>("day");
+  const [title, setTitle] = useState("");
+  const [weekSelection, setWeekSelection] = useState<{ dateKey: string; value: string } | null>(null);
+  const weekValue = selectedDayKey
+    ? weekSelection?.dateKey === selectedDayKey ? weekSelection.value : getIsoWeekValue(selectedDayKey)
+    : "";
+
+  const weekStart = getIsoWeekStart(weekValue);
+  const visibleTodos = todos
+    .filter((item) => scope === "day" ? item.scope === "day" && item.dateKey === selectedDayKey : item.scope === "week" && item.weekStart === weekStart)
+    .sort((first, second) => Number(first.completed) - Number(second.completed) || first.createdAt.localeCompare(second.createdAt));
+  const openCount = visibleTodos.filter((item) => !item.completed).length;
+  const scopeLabel = scope === "day" && selectedDayKey
+    ? new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "long", year: "numeric" }).format(new Date(`${selectedDayKey}T12:00:00`))
+    : scope === "week" && weekStart ? formatIsoWeek(weekStart) : "Datum auswählen";
+
+  function submitTodo(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle || trimmedTitle.length > 160) return;
+    if (scope === "day" && !/^\d{4}-\d{2}-\d{2}$/.test(selectedDayKey)) return;
+    if (scope === "week" && !weekStart) return;
+    onAdd({
+      id: crypto.randomUUID(),
+      title: trimmedTitle,
+      scope,
+      dateKey: scope === "day" ? selectedDayKey : null,
+      weekStart: scope === "week" ? weekStart : null,
+      completed: false,
+      createdAt: new Date().toISOString(),
+    });
+    setTitle("");
+  }
+
+  const storageLabel = cloudReady
+    ? "Geräteübergreifend synchronisiert"
+    : signedIn
+      ? "Lokal gespeichert · Cloud-Setup fehlt"
+      : cloudConfigured
+        ? "Lokal gespeichert · Anmeldung zum Synchronisieren"
+        : "Lokal auf diesem Gerät gespeichert";
 
   return (
-    <article className={`rounded-[1.5rem] border border-line bg-white p-4 sm:p-5 ${className}`}>
-      <div className="mb-2 flex items-start justify-between gap-3">
+    <article className="rounded-[1.5rem] border border-line bg-white p-4 sm:p-5 xl:col-span-3">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="text-sm font-semibold text-ink">Habit-Fortschritt pro Tag</h3>
-          <p className="mt-1 text-[10px] text-muted sm:text-xs">Erledigte Habits von 5 · aktueller Monat</p>
+          <div className="flex items-center gap-2 text-forest"><ListTodo size={17} /><h3 className="text-sm font-semibold text-ink">Aufgabenliste</h3></div>
+          <p className="mt-1 text-[10px] text-muted sm:text-xs">Plane Aufgaben für einen Tag oder eine ganze Woche.</p>
         </div>
-        <span className="rounded-full bg-sage px-2.5 py-1 text-[10px] font-semibold text-forest">5 Habits</span>
+        <span className="rounded-full bg-sage px-2.5 py-1 text-[10px] font-semibold text-forest">{openCount} offen</span>
       </div>
-      <div className="mx-auto grid w-full max-w-[350px] grid-cols-7 gap-1">
-        {["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((weekday) => <span key={weekday} className="pb-1 text-center text-[10px] font-medium text-muted">{weekday}</span>)}
-        {Array.from({ length: startOffset }, (_, index) => <span key={`empty-${index}`} aria-hidden="true" />)}
-        {points.map((point) => {
-          const count = point.value;
-          const color = count === null ? "bg-stone-50 border-line" : heatColors[Math.max(0, Math.min(5, count))];
-          const isSelected = point.key === selectedKey;
-          const description = count === null ? `${point.day}. · keine Einträge` : `${point.day}. · ${count} von 5 Habits erledigt`;
-          return (
-            <button key={point.key} type="button" onClick={() => onSelectDay(point.key)} aria-label={`${description}. Tag auswählen`} aria-pressed={isSelected} title={description} className={`flex aspect-square min-h-0 flex-col items-center justify-center rounded-md border text-[9px] leading-tight transition hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest ${color} ${count !== null && count >= 4 ? "text-white" : "text-ink"} ${isSelected ? "ring-2 ring-forest ring-offset-1" : ""}`}>
-              <span className="font-semibold">{point.day}</span>
-              <span className="text-[7px] opacity-80">{count === null ? "·" : `${count}/5`}</span>
-            </button>
-          );
-        })}
+
+      <div role="tablist" aria-label="Aufgaben-Zeitraum" className="mb-3 inline-flex rounded-full border border-line bg-mist/60 p-1">
+        <button type="button" role="tab" aria-selected={scope === "day"} onClick={() => setScope("day")} className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest ${scope === "day" ? "bg-forest text-white" : "text-muted hover:text-ink"}`}><CalendarDays size={14} />Tag</button>
+        <button type="button" role="tab" aria-selected={scope === "week"} onClick={() => setScope("week")} className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest ${scope === "week" ? "bg-forest text-white" : "text-muted hover:text-ink"}`}><CalendarRange size={14} />Woche</button>
       </div>
-      <div className="mt-3 flex items-center justify-end gap-1.5 text-[10px] text-muted" aria-label="Legende: weniger bis mehr erledigte Habits">
-        <span>Weniger</span>{heatColors.map((color) => <span key={color} className={`size-3 rounded-sm ${color}`} />)}<span>Mehr</span>
+
+      <form onSubmit={submitTodo} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <label className="sr-only" htmlFor="todo-title">Neue Aufgabe</label>
+        <input id="todo-title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={160} placeholder="Was möchtest du erledigen?" className="h-11 min-w-0 rounded-xl border border-line bg-white px-3 text-sm text-ink outline-none placeholder:text-muted focus-visible:ring-2 focus-visible:ring-forest" />
+        <div className="flex min-w-0 gap-2">
+          {scope === "day" ? (
+            <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-white px-3 text-xs text-muted sm:max-w-48">
+              <CalendarDays size={15} className="shrink-0" />
+              <span className="sr-only">Aufgabentag</span>
+              <input type="date" required value={selectedDayKey} onChange={(event) => { if (event.target.value) onSelectDay(event.target.value); }} className="h-11 min-w-0 w-full bg-transparent text-xs text-ink outline-none" />
+            </label>
+          ) : (
+            <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-white px-3 text-xs text-muted sm:max-w-48">
+              <CalendarRange size={15} className="shrink-0" />
+              <span className="sr-only">Kalenderwoche für Aufgabe</span>
+              <input type="week" required value={weekValue} onChange={(event) => setWeekSelection({ dateKey: selectedDayKey, value: event.target.value })} className="h-11 min-w-0 w-full bg-transparent text-xs text-ink outline-none" />
+            </label>
+          )}
+          <Button type="submit" disabled={!title.trim() || (scope === "week" && !weekStart)} className="h-11 shrink-0 gap-2 rounded-xl px-4"><Plus size={16} /><span>Hinzufügen</span></Button>
+        </div>
+      </form>
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+        <p className="text-xs font-semibold text-ink">{scope === "day" ? "Tag" : "Woche"} · {scopeLabel}</p>
+        <p className="text-[10px] text-muted">{storageLabel}</p>
       </div>
+      {visibleTodos.length ? (
+        <ul className="mt-2 divide-y divide-line">
+          {visibleTodos.map((item) => (
+            <li key={item.id} className="flex items-center gap-3 py-2.5">
+              <button type="button" aria-label={item.completed ? `Als offen markieren: ${item.title}` : `Als erledigt markieren: ${item.title}`} aria-pressed={item.completed} onClick={() => onToggle(item.id)} className={`grid size-6 shrink-0 place-items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest ${item.completed ? "border-forest bg-forest text-white" : "border-[#c9cec4] bg-white text-transparent hover:border-forest"}`}><Check size={14} strokeWidth={2.5} /></button>
+              <span className={`min-w-0 flex-1 break-words text-sm ${item.completed ? "text-muted line-through" : "text-ink"}`}>{item.title}</span>
+              <button type="button" aria-label={`Aufgabe löschen: ${item.title}`} onClick={() => onDelete(item.id)} className="grid size-9 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest"><Trash2 size={16} /></button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="grid min-h-24 place-items-center px-4 text-center text-sm text-muted">Noch keine Aufgaben für {scope === "day" ? "diesen Tag" : "diese Woche"}. Füge oben die erste hinzu.</p>
+      )}
     </article>
   );
 }
@@ -846,6 +1103,8 @@ export default function Home() {
   const history = JSON.parse(historySnapshot) as {
     habits: Record<string, string[]>;
     trackers: Record<string, TrackerValues>;
+    todos: TodoItem[];
+    todosCloudReady: boolean;
   };
   const selectedDate = new Date(activeDayKey ? `${activeDayKey}T12:00:00` : "2000-01-01T12:00:00");
   const activeDayLabel = activeDayKey !== "" && activeDayKey === todayKey
@@ -864,9 +1123,6 @@ export default function Home() {
   const calendarTitle = calendarMonth
     ? new Intl.DateTimeFormat("de-DE", { month: "long", year: "numeric" }).format(calendarDate)
     : "";
-  const monthDateKeys = Array.from({ length: calendarMonth ? calendarDayCount : 0 }, (_, index) =>
-    getDateKey(new Date(calendarYear, calendarMonthIndex, index + 1)),
-  );
   const weekCompletedHabitCount = week.reduce((sum, day) => sum + (history.habits[day.key]?.length ?? 0), 0);
   const weekPossibleHabitCount = week.length * habits.length;
   const weekHabitCompletionRate = weekPossibleHabitCount
@@ -888,11 +1144,6 @@ export default function Home() {
   const weekRangeLabel = week.length
     ? `${new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short" }).format(new Date(`${week[0].key}T12:00:00`))} – ${new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "numeric" }).format(new Date(`${week[week.length - 1].key}T12:00:00`))}`
     : "Letzte 7 Tage";
-  const monthHabitPoints: MonthPoint[] = monthDateKeys.map((key, index) => ({
-    key,
-    day: index + 1,
-    value: Object.prototype.hasOwnProperty.call(history.habits, key) ? history.habits[key].length : null,
-  }));
   const graphRangeDays: Record<GraphRange, number> = { week: 7, month: 30, quarter: 90 };
   const graphRangeLabels: Record<GraphRange, string> = { week: "Letzte 7 Tage", month: "Letzte 30 Tage", quarter: "Letzte 90 Tage" };
   const graphEndDate = new Date(`${activeDayKey || todayKey || `${calendarMonth || "2000-01"}-01`}T12:00:00`);
@@ -939,6 +1190,23 @@ export default function Home() {
   function updateTracker(field: TrackerField, value: string) {
     if (!activeDayKey) return;
     watchCloudWrite(saveTrackerValue(activeDayKey, field, value));
+  }
+
+  function addTodo(item: TodoItem) {
+    saveTodos([...getStoredTodos(), item]);
+    watchCloudWrite(syncCloudTodo(item));
+  }
+
+  function toggleTodo(id: string) {
+    const updatedTodos = getStoredTodos().map((item) => item.id === id ? { ...item, completed: !item.completed } : item);
+    saveTodos(updatedTodos);
+    const updatedItem = updatedTodos.find((item) => item.id === id);
+    if (updatedItem) watchCloudWrite(syncCloudTodo(updatedItem));
+  }
+
+  function deleteTodo(id: string) {
+    saveTodos(getStoredTodos().filter((item) => item.id !== id));
+    watchCloudWrite(removeCloudTodo(id));
   }
 
   function retryCloudSync() {
@@ -1074,7 +1342,17 @@ export default function Home() {
           </div>
 
           <div className="mt-3 grid gap-2.5 sm:gap-3 md:grid-cols-2 xl:grid-cols-3">
-            <MonthHabitChart points={monthHabitPoints} className="xl:col-span-3" selectedKey={activeDayKey} onSelectDay={selectDay} startOffset={calendarStartOffset} />
+            <TodoListCard
+              todos={history.todos}
+              selectedDayKey={activeDayKey}
+              onSelectDay={selectDay}
+              onAdd={addTodo}
+              onToggle={toggleTodo}
+              onDelete={deleteTodo}
+              cloudReady={history.todosCloudReady}
+              cloudConfigured={supabaseConfigured}
+              signedIn={Boolean(user)}
+            />
             <div className="flex flex-wrap items-center justify-between gap-2 md:col-span-2 xl:col-span-3">
               <p className="text-xs font-medium text-muted">Verlauf bis {activeDayLabel.toLowerCase()}</p>
               <div role="group" aria-label="Zeitraum für Diagramme" className="inline-flex rounded-full border border-line bg-white p-1">
