@@ -8,11 +8,15 @@ create table if not exists public.todos (
   week_start date,
   is_completed boolean not null default false,
   created_at timestamptz not null default now(),
+  deleted_at timestamptz,
   check (
     (scope = 'day' and due_date is not null and week_start is null)
     or (scope = 'week' and due_date is null and week_start is not null)
   )
 );
+
+-- Safe to rerun for projects where the todos table already exists.
+alter table public.todos add column if not exists deleted_at timestamptz;
 
 create index if not exists todos_user_due_date_idx
   on public.todos (user_id, due_date)

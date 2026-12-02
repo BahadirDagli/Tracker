@@ -42,6 +42,7 @@ let cloudTodosReady = false;
 const trackerStorageKey = "daymark-trackers";
 const cloudUserStorageKey = "daymark-cloud-user";
 const pendingSyncStorageKey = "daymark-pending-sync";
+const pendingTodoDeletesStorageKey = "daymark-pending-todo-deletes";
 const emptyTrackerValues = {
   weight: "",
   sleep: "",
@@ -57,6 +58,7 @@ let activeCloudUserId: string | null = null;
 let cloudWriteQueue: Promise<void> = Promise.resolve();
 const cloudChangeVersions: Record<string, number> = {};
 const pendingSyncDates: Record<string, string[]> = {};
+const pendingTodoDeletes: Record<string, string[]> = {};
 
 type WeekDay = {
   key: string;
@@ -339,6 +341,7 @@ type CloudTodoRow = {
   week_start: string | null;
   is_completed: boolean;
   created_at: string;
+  deleted_at: string | null;
 };
 
 function toNullableNumber(value: string) {
@@ -372,6 +375,7 @@ function makeCloudTodo(userId: string, item: TodoItem) {
     week_start: item.weekStart,
     is_completed: item.completed,
     created_at: item.createdAt || new Date().toISOString(),
+    deleted_at: null,
   };
 }
 
@@ -493,7 +497,7 @@ async function loadAndMigrateCloudTodos(userId: string, signal: AbortSignal, inc
   const localTodos = includeLocal ? getStoredTodos() : [];
   const { data, error } = await supabase
     .from("todos")
-    .select("id, title, scope, due_date, week_start, is_completed, created_at")
+    .select("id, title, scope, due_date, week_start, is_completed, created_at, deleted_at")
     .order("created_at", { ascending: true })
     .abortSignal(signal);
   if (error) {
@@ -505,8 +509,26 @@ async function loadAndMigrateCloudTodos(userId: string, signal: AbortSignal, inc
   }
 
   cloudTodosReady = true;
+  const pendingDeletes = includeLocal ? getPendingTodoDeletes(userId) : new Set<string>();
+  if (pendingDeletes.size > 0) {
+    const { error: deleteError } = await supabase
+      .from("todos")
+      .update({ deleted_at: new Date().toISOString() })
+      .eq("user_id", userId)
+      .in("id", [...pendingDeletes])
+      .abortSignal(signal);
+    if (deleteError) throw deleteError;
+    pendingDeletes.forEach((id) => clearPendingTodoDelete(userId, id));
+  }
+
   const merged = new Map<string, TodoItem>();
-  for (const row of (data ?? []) as unknown as CloudTodoRow[]) {
+  const remoteRows = (data ?? []) as unknown as CloudTodoRow[];
+  const remoteIds = new Set(remoteRows.map((row) => row.id));
+  const deletedIds = new Set(remoteRows.filter((row) => row.deleted_at).map((row) => row.id));
+  pendingDeletes.forEach((id) => deletedIds.add(id));
+
+  for (const row of remoteRows) {
+    if (row.deleted_at) continue;
     const item = normalizeTodos([{
       id: row.id,
       title: row.title,
@@ -518,12 +540,13 @@ async function loadAndMigrateCloudTodos(userId: string, signal: AbortSignal, inc
     }])[0];
     if (item) merged.set(item.id, item);
   }
-  localTodos.forEach((item) => merged.set(item.id, item));
+  const localOnlyTodos = localTodos.filter((item) => !remoteIds.has(item.id) && !deletedIds.has(item.id));
+  localOnlyTodos.forEach((item) => merged.set(item.id, item));
 
-  if (localTodos.length) {
+  if (localOnlyTodos.length) {
     const { error: uploadError } = await supabase
       .from("todos")
-      .upsert(localTodos.map((item) => makeCloudTodo(userId, item)), { onConflict: "id" })
+      .upsert(localOnlyTodos.map((item) => makeCloudTodo(userId, item)), { onConflict: "id" })
       .abortSignal(signal);
     if (uploadError) throw uploadError;
   }
@@ -571,6 +594,38 @@ function clearPendingSyncDate(userId: string, dateKey: string) {
   }
 }
 
+function getPendingTodoDeletes(userId: string) {
+  try {
+    const saved = localStorage.getItem(`${pendingTodoDeletesStorageKey}:${userId}`);
+    const parsed: unknown = saved ? JSON.parse(saved) : pendingTodoDeletes[userId] ?? [];
+    const ids = Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+    pendingTodoDeletes[userId] = ids;
+    return new Set(ids);
+  } catch {
+    return new Set(pendingTodoDeletes[userId] ?? []);
+  }
+}
+
+function markPendingTodoDelete(userId: string, id: string) {
+  const ids = getPendingTodoDeletes(userId);
+  ids.add(id);
+  pendingTodoDeletes[userId] = [...ids];
+  try {
+    localStorage.setItem(`${pendingTodoDeletesStorageKey}:${userId}`, JSON.stringify(pendingTodoDeletes[userId]));
+  } catch {
+    // Keep the delete queued in memory if browser storage is unavailable.
+  }
+}
+
+function clearPendingTodoDelete(userId: string, id: string) {
+  pendingTodoDeletes[userId] = [...getPendingTodoDeletes(userId)].filter((pendingId) => pendingId !== id);
+  try {
+    localStorage.setItem(`${pendingTodoDeletesStorageKey}:${userId}`, JSON.stringify(pendingTodoDeletes[userId]));
+  } catch {
+    // The next successful cloud load can retry the delete.
+  }
+}
+
 function syncCloudDay(dateKey: string): Promise<void> {
   const client = supabase;
   const userId = activeCloudUserId;
@@ -609,10 +664,12 @@ function removeCloudTodo(id: string): Promise<void> {
   const client = supabase;
   const userId = activeCloudUserId;
   if (!client || !userId || !cloudTodosReady) return Promise.resolve();
+  markPendingTodoDelete(userId, id);
   cloudWriteQueue = cloudWriteQueue.catch(() => undefined).then(async () => {
     if (activeCloudUserId !== userId || !cloudTodosReady) return;
-    const { error } = await client.from("todos").delete().eq("id", id).eq("user_id", userId);
+    const { error } = await client.from("todos").update({ deleted_at: new Date().toISOString() }).eq("id", id).eq("user_id", userId);
     if (error) throw error;
+    clearPendingTodoDelete(userId, id);
   });
   return cloudWriteQueue;
 }
