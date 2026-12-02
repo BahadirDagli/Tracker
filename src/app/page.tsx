@@ -965,12 +965,12 @@ function MonthMetricChart({
   color: string;
   rangeLabel: string;
 }) {
-  const chartLeft = 34;
-  const chartRight = 610;
-  const chartTop = 20;
-  const chartBottom = 145;
+  const chartLeft = 78;
+  const chartRight = 650;
+  const chartTop = 24;
+  const chartBottom = 142;
   const validPoints = points.filter((point): point is MonthPoint & { value: number } => point.value !== null);
-  const labels = new Set([1, Math.ceil(points.length / 2), points.length]);
+  const xLabelIndexes = new Set([0, Math.floor((points.length - 1) / 2), points.length - 1]);
   const values = validPoints.map((point) => point.value);
   const min = values.length ? Math.min(...values) : 0;
   const max = values.length ? Math.max(...values) : 1;
@@ -985,6 +985,11 @@ function MonthMetricChart({
   const latest = validPoints.at(-1)?.value;
   const average = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
   const formatValue = (value: number) => new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 }).format(value);
+  const valueLabelIndexes = new Set<number>();
+  const valueLabelStep = Math.max(1, Math.ceil((validPoints.length - 1) / 7));
+  validPoints.forEach((_, index) => {
+    if (validPoints.length <= 8 || index % valueLabelStep === 0 || index === validPoints.length - 1) valueLabelIndexes.add(index);
+  });
 
   return (
     <article className="rounded-[1.5rem] border border-line bg-white p-4 sm:p-5">
@@ -996,18 +1001,28 @@ function MonthMetricChart({
         <div className="text-right"><p className="text-sm font-semibold tabular-nums text-ink">Ø {average === null ? "—" : formatValue(average)}<span className="ml-1 text-[10px] font-medium text-muted">{unit}</span></p><p className="mt-0.5 text-[10px] tabular-nums text-muted">Zuletzt {latest === undefined ? "—" : formatValue(latest)} {unit}</p></div>
       </div>
       {validPoints.length ? (
-        <svg viewBox="0 0 640 180" role="img" aria-label={`${title}: ${rangeLabel}, Durchschnitt ${average === null ? "keine Werte" : `${formatValue(average)} ${unit}`}`} className="h-36 w-full overflow-visible sm:h-40">
+        <svg viewBox="0 0 680 198" role="img" aria-label={`${title}: ${rangeLabel}, Durchschnitt ${average === null ? "keine Werte" : `${formatValue(average)} ${unit}`}`} className="h-40 w-full overflow-visible sm:h-44">
           {[0, 1, 2, 3].map((tick) => {
             const y = chartTop + tick * (chartBottom - chartTop) / 3;
-            return <line key={tick} x1={chartLeft} x2={chartRight} y1={y} y2={y} stroke="#e8e9e2" strokeDasharray="3 5" />;
+            const axisValue = high - tick * (high - low) / 3;
+            return <g key={tick}>
+              <line x1={chartLeft} x2={chartRight} y1={y} y2={y} stroke="#e8e9e2" strokeDasharray="3 5" />
+              <text x={chartLeft - 9} y={y + 4} textAnchor="end" fill="#68736b" fontSize="11" fontVariant="tabular-nums">{formatValue(axisValue)}</text>
+            </g>;
           })}
           <path d={path} fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-          {validPoints.map((point) => {
+          {validPoints.map((point, valueIndex) => {
             const index = points.findIndex((candidate) => candidate.key === point.key);
-            return <circle key={point.key} cx={xAt(index)} cy={yAt(point.value)} r="3.5" fill="white" stroke={color} strokeWidth="2"><title>{`${point.day}. · ${formatValue(point.value)} ${unit}`}</title></circle>;
+            const x = xAt(index);
+            const y = yAt(point.value);
+            const textAnchor = x < chartLeft + 44 ? "start" : x > chartRight - 44 ? "end" : "middle";
+            return <g key={point.key}>
+              <circle cx={x} cy={y} r="4" fill="white" stroke={color} strokeWidth="2"><title>{`${point.label ?? point.day} · ${formatValue(point.value)} ${unit}`}</title></circle>
+              {valueLabelIndexes.has(valueIndex) && <text x={x} y={y - 10} textAnchor={textAnchor} fill={color} fontSize="12" fontWeight="700" stroke="white" strokeWidth="4" strokeLinejoin="round" paintOrder="stroke">{formatValue(point.value)}</text>}
+            </g>;
           })}
-          {points.filter((point) => labels.has(point.day)).map((point) => (
-            <text key={`label-${point.key}`} x={xAt(points.findIndex((candidate) => candidate.key === point.key))} y="169" textAnchor="middle" fill="#7c827b" fontSize="10">{point.label ?? `${point.day}.`}</text>
+          {points.filter((_, index) => xLabelIndexes.has(index)).map((point) => (
+            <text key={`label-${point.key}`} x={xAt(points.findIndex((candidate) => candidate.key === point.key))} y="176" textAnchor="middle" fill="#566259" fontSize="12" fontWeight="500">{point.label ?? `${point.day}.`}</text>
           ))}
         </svg>
       ) : (
@@ -1238,8 +1253,10 @@ export default function Home() {
     const rawValue = history.trackers[key]?.[field] ?? "";
     const value = rawValue.trim() === "" ? null : Number(rawValue);
     const label = graphRange === "week"
-      ? new Intl.DateTimeFormat("de-DE", { weekday: "short" }).format(date)
-      : graphRange === "month" ? String(date.getDate()) : new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit" }).format(date);
+      ? new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit" }).format(date)
+      : graphRange === "month"
+        ? new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short" }).format(date)
+        : new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit" }).format(date);
     return { key, day: index + 1, label, value: value !== null && Number.isFinite(value) ? value : null };
   });
   const formatMetric = (value: number | null, digits = 1) => value === null
