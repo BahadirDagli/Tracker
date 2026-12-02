@@ -4,11 +4,13 @@ import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react
 import type { User } from "@supabase/supabase-js";
 import {
   BedDouble,
+  ArrowRight,
   CalendarDays,
   CalendarRange,
   Check,
   ChevronLeft,
   ChevronRight,
+  Clock3,
   Dumbbell,
   Footprints,
   ListTodo,
@@ -82,6 +84,7 @@ type MonthPoint = {
 type GraphRange = "week" | "month" | "quarter";
 
 type TodoScope = "day" | "week";
+type TodoListView = TodoScope | "overdue";
 
 type TodoItem = {
   id: string;
@@ -758,9 +761,12 @@ function TodoListCard({
   onAdd,
   onToggle,
   onDelete,
+  onReschedule,
   cloudReady,
   cloudConfigured,
   signedIn,
+  todayKey,
+  currentWeekStart,
 }: {
   todos: TodoItem[];
   selectedDayKey: string;
@@ -768,11 +774,14 @@ function TodoListCard({
   onAdd: (item: TodoItem) => void;
   onToggle: (id: string) => void;
   onDelete: (id: string) => void;
+  onReschedule: (item: TodoItem) => void;
   cloudReady: boolean;
   cloudConfigured: boolean;
   signedIn: boolean;
+  todayKey: string;
+  currentWeekStart: string;
 }) {
-  const [scope, setScope] = useState<TodoScope>("day");
+  const [scope, setScope] = useState<TodoListView>("day");
   const [title, setTitle] = useState("");
   const [weekSelection, setWeekSelection] = useState<{ dateKey: string; value: string } | null>(null);
   const weekValue = selectedDayKey
@@ -780,11 +789,18 @@ function TodoListCard({
     : "";
 
   const weekStart = getIsoWeekStart(weekValue);
-  const visibleTodos = todos
-    .filter((item) => scope === "day" ? item.scope === "day" && item.dateKey === selectedDayKey : item.scope === "week" && item.weekStart === weekStart)
+  const overdueTodos = todos.filter((item) => !item.completed && (
+    (item.scope === "day" && item.dateKey !== null && item.dateKey < todayKey) ||
+    (item.scope === "week" && item.weekStart !== null && item.weekStart < currentWeekStart)
+  ));
+  const visibleTodos = (scope === "overdue"
+    ? overdueTodos
+    : todos.filter((item) => scope === "day" ? item.scope === "day" && item.dateKey === selectedDayKey : item.scope === "week" && item.weekStart === weekStart))
     .sort((first, second) => Number(first.completed) - Number(second.completed) || first.createdAt.localeCompare(second.createdAt));
   const openCount = visibleTodos.filter((item) => !item.completed).length;
-  const scopeLabel = scope === "day" && selectedDayKey
+  const scopeLabel = scope === "overdue"
+    ? "Offene Aufgaben mit vergangenem Termin"
+    : scope === "day" && selectedDayKey
     ? new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "long", year: "numeric" }).format(new Date(`${selectedDayKey}T12:00:00`))
     : scope === "week" && weekStart ? formatIsoWeek(weekStart) : "Datum auswählen";
 
@@ -792,6 +808,7 @@ function TodoListCard({
     event.preventDefault();
     const trimmedTitle = title.trim();
     if (!trimmedTitle || trimmedTitle.length > 160) return;
+    if (scope === "overdue") return;
     if (scope === "day" && !/^\d{4}-\d{2}-\d{2}$/.test(selectedDayKey)) return;
     if (scope === "week" && !weekStart) return;
     onAdd({
@@ -827,31 +844,34 @@ function TodoListCard({
       <div role="tablist" aria-label="Aufgaben-Zeitraum" className="mb-3 inline-flex rounded-full border border-line bg-mist/60 p-1">
         <button type="button" role="tab" aria-selected={scope === "day"} onClick={() => setScope("day")} className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest ${scope === "day" ? "bg-forest text-white" : "text-muted hover:text-ink"}`}><CalendarDays size={14} />Tag</button>
         <button type="button" role="tab" aria-selected={scope === "week"} onClick={() => setScope("week")} className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest ${scope === "week" ? "bg-forest text-white" : "text-muted hover:text-ink"}`}><CalendarRange size={14} />Woche</button>
+        <button type="button" role="tab" aria-selected={scope === "overdue"} onClick={() => setScope("overdue")} className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest ${scope === "overdue" ? "bg-forest text-white" : "text-muted hover:text-ink"}`}><Clock3 size={14} />Überfällig{overdueTodos.length > 0 && <span className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[9px] ${scope === "overdue" ? "bg-white/20 text-white" : "bg-amber-100 text-amber-800"}`}>{overdueTodos.length}</span>}</button>
       </div>
 
-      <form onSubmit={submitTodo} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-        <label className="sr-only" htmlFor="todo-title">Neue Aufgabe</label>
-        <input id="todo-title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={160} placeholder="Was möchtest du erledigen?" className="h-11 min-w-0 rounded-xl border border-line bg-white px-3 text-sm text-ink outline-none placeholder:text-muted focus-visible:ring-2 focus-visible:ring-forest" />
-        <div className="flex min-w-0 gap-2">
-          {scope === "day" ? (
-            <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-white px-3 text-xs text-muted sm:max-w-48">
-              <CalendarDays size={15} className="shrink-0" />
-              <span className="sr-only">Aufgabentag</span>
-              <input type="date" required value={selectedDayKey} onChange={(event) => { if (event.target.value) onSelectDay(event.target.value); }} className="h-11 min-w-0 w-full bg-transparent text-xs text-ink outline-none" />
-            </label>
-          ) : (
-            <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-white px-3 text-xs text-muted sm:max-w-48">
-              <CalendarRange size={15} className="shrink-0" />
-              <span className="sr-only">Kalenderwoche für Aufgabe</span>
-              <input type="week" required value={weekValue} onChange={(event) => setWeekSelection({ dateKey: selectedDayKey, value: event.target.value })} className="h-11 min-w-0 w-full bg-transparent text-xs text-ink outline-none" />
-            </label>
-          )}
-          <Button type="submit" disabled={!title.trim() || (scope === "week" && !weekStart)} className="h-11 shrink-0 gap-2 rounded-xl px-4"><Plus size={16} /><span>Hinzufügen</span></Button>
-        </div>
-      </form>
+      {scope !== "overdue" && (
+        <form onSubmit={submitTodo} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <label className="sr-only" htmlFor="todo-title">Neue Aufgabe</label>
+          <input id="todo-title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={160} placeholder="Was möchtest du erledigen?" className="h-11 min-w-0 rounded-xl border border-line bg-white px-3 text-sm text-ink outline-none placeholder:text-muted focus-visible:ring-2 focus-visible:ring-forest" />
+          <div className="flex min-w-0 gap-2">
+            {scope === "day" ? (
+              <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-white px-3 text-xs text-muted sm:max-w-48">
+                <CalendarDays size={15} className="shrink-0" />
+                <span className="sr-only">Aufgabentag</span>
+                <input type="date" required value={selectedDayKey} onChange={(event) => { if (event.target.value) onSelectDay(event.target.value); }} className="h-11 min-w-0 w-full bg-transparent text-xs text-ink outline-none" />
+              </label>
+            ) : (
+              <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-white px-3 text-xs text-muted sm:max-w-48">
+                <CalendarRange size={15} className="shrink-0" />
+                <span className="sr-only">Kalenderwoche für Aufgabe</span>
+                <input type="week" required value={weekValue} onChange={(event) => setWeekSelection({ dateKey: selectedDayKey, value: event.target.value })} className="h-11 min-w-0 w-full bg-transparent text-xs text-ink outline-none" />
+              </label>
+            )}
+            <Button type="submit" disabled={!title.trim() || (scope === "week" && !weekStart)} className="h-11 shrink-0 gap-2 rounded-xl px-4"><Plus size={16} /><span>Hinzufügen</span></Button>
+          </div>
+        </form>
+      )}
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
-        <p className="text-xs font-semibold text-ink">{scope === "day" ? "Tag" : "Woche"} · {scopeLabel}</p>
+        <p className="text-xs font-semibold text-ink">{scope === "overdue" ? "Überfällige Aufgaben" : `${scope === "day" ? "Tag" : "Woche"} · ${scopeLabel}`}</p>
         <p className="text-[10px] text-muted">{storageLabel}</p>
       </div>
       {visibleTodos.length ? (
@@ -859,13 +879,17 @@ function TodoListCard({
           {visibleTodos.map((item) => (
             <li key={item.id} className="flex items-center gap-3 py-2.5">
               <button type="button" aria-label={item.completed ? `Als offen markieren: ${item.title}` : `Als erledigt markieren: ${item.title}`} aria-pressed={item.completed} onClick={() => onToggle(item.id)} className={`grid size-6 shrink-0 place-items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest ${item.completed ? "border-forest bg-forest text-white" : "border-[#c9cec4] bg-white text-transparent hover:border-forest"}`}><Check size={14} strokeWidth={2.5} /></button>
-              <span className={`min-w-0 flex-1 break-words text-sm ${item.completed ? "text-muted line-through" : "text-ink"}`}>{item.title}</span>
+              <div className="min-w-0 flex-1">
+                <p className={`break-words text-sm ${item.completed ? "text-muted line-through" : "text-ink"}`}>{item.title}</p>
+                {scope === "overdue" && <p className="mt-0.5 text-[10px] text-muted">{item.scope === "day" && item.dateKey ? `War geplant für ${new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "short", year: "numeric" }).format(new Date(`${item.dateKey}T12:00:00`))}` : item.weekStart ? `War geplant für ${formatIsoWeek(item.weekStart)}` : "Alter Termin"}</p>}
+              </div>
+              {scope === "overdue" && <button type="button" onClick={() => { onReschedule(item); setScope(item.scope); if (item.scope === "day") onSelectDay(todayKey); else setWeekSelection({ dateKey: selectedDayKey, value: getIsoWeekValue(todayKey) }); }} aria-label={`${item.scope === "day" ? "Auf heute" : "In diese Woche"} verschieben: ${item.title}`} className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-sage/60 px-2 text-[10px] font-medium text-forest transition-colors hover:bg-sage focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest"><ArrowRight size={14} /><span>{item.scope === "day" ? "Heute" : "Diese Woche"}</span></button>}
               <button type="button" aria-label={`Aufgabe löschen: ${item.title}`} onClick={() => onDelete(item.id)} className="grid size-9 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest"><Trash2 size={16} /></button>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="grid min-h-24 place-items-center px-4 text-center text-sm text-muted">Noch keine Aufgaben für {scope === "day" ? "diesen Tag" : "diese Woche"}. Füge oben die erste hinzu.</p>
+        <p className="grid min-h-24 place-items-center px-4 text-center text-sm text-muted">{scope === "overdue" ? "Keine überfälligen Aufgaben. Offene Aufgaben aus vergangenen Tagen und Wochen erscheinen hier automatisch." : `Noch keine Aufgaben für ${scope === "day" ? "diesen Tag" : "diese Woche"}. Füge oben die erste hinzu.`}</p>
       )}
     </article>
   );
@@ -1144,6 +1168,7 @@ export default function Home() {
   const weekRangeLabel = week.length
     ? `${new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short" }).format(new Date(`${week[0].key}T12:00:00`))} – ${new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "numeric" }).format(new Date(`${week[week.length - 1].key}T12:00:00`))}`
     : "Letzte 7 Tage";
+  const currentWeekStart = todayKey ? getIsoWeekStart(getIsoWeekValue(todayKey)) ?? "" : "";
   const graphRangeDays: Record<GraphRange, number> = { week: 7, month: 30, quarter: 90 };
   const graphRangeLabels: Record<GraphRange, string> = { week: "Letzte 7 Tage", month: "Letzte 30 Tage", quarter: "Letzte 90 Tage" };
   const graphEndDate = new Date(`${activeDayKey || todayKey || `${calendarMonth || "2000-01"}-01`}T12:00:00`);
@@ -1207,6 +1232,14 @@ export default function Home() {
   function deleteTodo(id: string) {
     saveTodos(getStoredTodos().filter((item) => item.id !== id));
     watchCloudWrite(removeCloudTodo(id));
+  }
+
+  function rescheduleTodo(item: TodoItem) {
+    const updatedItem = item.scope === "day"
+      ? { ...item, dateKey: todayKey }
+      : { ...item, weekStart: currentWeekStart };
+    saveTodos(getStoredTodos().map((current) => current.id === item.id ? updatedItem : current));
+    watchCloudWrite(syncCloudTodo(updatedItem));
   }
 
   function retryCloudSync() {
@@ -1349,9 +1382,12 @@ export default function Home() {
               onAdd={addTodo}
               onToggle={toggleTodo}
               onDelete={deleteTodo}
+              onReschedule={rescheduleTodo}
               cloudReady={history.todosCloudReady}
               cloudConfigured={supabaseConfigured}
               signedIn={Boolean(user)}
+              todayKey={todayKey}
+              currentWeekStart={currentWeekStart}
             />
             <div className="flex flex-wrap items-center justify-between gap-2 md:col-span-2 xl:col-span-3">
               <p className="text-xs font-medium text-muted">Verlauf bis {activeDayLabel.toLowerCase()}</p>
