@@ -867,24 +867,27 @@ export default function Home() {
   const monthDateKeys = Array.from({ length: calendarMonth ? calendarDayCount : 0 }, (_, index) =>
     getDateKey(new Date(calendarYear, calendarMonthIndex, index + 1)),
   );
-  const loggedHabitDays = monthDateKeys.filter((key) => Object.prototype.hasOwnProperty.call(history.habits, key));
-  const completedHabitCount = loggedHabitDays.reduce((sum, key) => sum + (history.habits[key]?.length ?? 0), 0);
-  const habitCompletionRate = loggedHabitDays.length
-    ? Math.round((completedHabitCount / (loggedHabitDays.length * habits.length)) * 100)
+  const weekCompletedHabitCount = week.reduce((sum, day) => sum + (history.habits[day.key]?.length ?? 0), 0);
+  const weekPossibleHabitCount = week.length * habits.length;
+  const weekHabitCompletionRate = weekPossibleHabitCount
+    ? Math.round((weekCompletedHabitCount / weekPossibleHabitCount) * 100)
     : null;
-  const metricValuesForMonth = (field: TrackerField) => monthDateKeys
-    .map((key) => history.trackers[key]?.[field] ?? "")
+  const metricValuesForWeek = (field: TrackerField) => trackerWeek
+    .map((day) => day.values[field] ?? "")
     .filter((value) => value.trim() !== "")
     .map(Number)
     .filter(Number.isFinite);
-  const metricAverage = (field: TrackerField) => {
-    const values = metricValuesForMonth(field);
+  const weekMetricAverage = (field: TrackerField) => {
+    const values = metricValuesForWeek(field);
     return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
   };
-  const monthWeightValues = metricValuesForMonth("weight");
-  const monthWeightChange = monthWeightValues.length > 1
-    ? monthWeightValues[monthWeightValues.length - 1] - monthWeightValues[0]
+  const weekWeightValues = metricValuesForWeek("weight");
+  const weekWeightChange = weekWeightValues.length > 1
+    ? weekWeightValues[weekWeightValues.length - 1] - weekWeightValues[0]
     : null;
+  const weekRangeLabel = week.length
+    ? `${new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short" }).format(new Date(`${week[0].key}T12:00:00`))} – ${new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "numeric" }).format(new Date(`${week[week.length - 1].key}T12:00:00`))}`
+    : "Letzte 7 Tage";
   const monthHabitPoints: MonthPoint[] = monthDateKeys.map((key, index) => ({
     key,
     day: index + 1,
@@ -1038,11 +1041,11 @@ export default function Home() {
           </div>
         )}
 
-        <section aria-labelledby="monthly-overview-heading" className="mb-6 sm:mb-8">
+        <section aria-labelledby="weekly-overview-heading" className="mb-6 sm:mb-8">
           <div className="mb-3 flex items-end justify-between gap-3 px-1">
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">Dein Fortschritt</p>
-              <h2 id="monthly-overview-heading" className="mt-1 text-xl font-semibold tracking-tight text-ink sm:text-2xl">Monatsübersicht <span className="font-medium capitalize text-muted">{calendarTitle}</span></h2>
+              <h2 id="weekly-overview-heading" className="mt-1 text-xl font-semibold tracking-tight text-ink sm:text-2xl">Wochenübersicht <span className="font-medium capitalize text-muted">{weekRangeLabel}</span></h2>
             </div>
             <span className="hidden text-xs text-muted sm:block">Werte aus deinen gespeicherten Einträgen</span>
           </div>
@@ -1050,23 +1053,23 @@ export default function Home() {
           <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
             <article className="rounded-2xl border border-line bg-white/80 p-3.5 shadow-card sm:p-4">
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted sm:text-xs">Habit-Konstanz</p>
-              <p className="mt-2 text-xl font-semibold tabular-nums text-forest sm:text-2xl">{habitCompletionRate === null ? "—" : `${habitCompletionRate}%`}</p>
-              <p className="mt-1 text-[10px] text-muted sm:text-xs">{loggedHabitDays.length ? `${completedHabitCount} von ${loggedHabitDays.length * habits.length} möglichen Häkchen` : "Noch keine Einträge"}</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-forest sm:text-2xl">{weekHabitCompletionRate === null ? "—" : `${weekHabitCompletionRate}%`}</p>
+              <p className="mt-1 text-[10px] text-muted sm:text-xs">{week.length ? `${weekCompletedHabitCount} von ${weekPossibleHabitCount} möglichen Häkchen` : "Noch keine Einträge"}</p>
             </article>
             <article className="rounded-2xl border border-line bg-white/80 p-3.5 shadow-card sm:p-4">
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted sm:text-xs">Gewicht zuletzt</p>
-              <p className="mt-2 text-xl font-semibold tabular-nums text-ink sm:text-2xl">{formatMetric(monthWeightValues.at(-1) ?? null)}<span className="ml-1 text-xs font-medium text-muted">kg</span></p>
-              <p className="mt-1 text-[10px] text-muted sm:text-xs">{monthWeightChange === null ? "Zu wenig Monatswerte für Vergleich" : `${monthWeightChange > 0 ? "+" : ""}${formatMetric(monthWeightChange)} kg seit erstem Eintrag`}</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-ink sm:text-2xl">{formatMetric(weekWeightValues.at(-1) ?? null)}<span className="ml-1 text-xs font-medium text-muted">kg</span></p>
+              <p className="mt-1 text-[10px] text-muted sm:text-xs">{weekWeightChange === null ? "Zu wenig Wochenwerte für Vergleich" : `${weekWeightChange > 0 ? "+" : ""}${formatMetric(weekWeightChange)} kg diese Woche`}</p>
             </article>
             <article className="rounded-2xl border border-line bg-white/80 p-3.5 shadow-card sm:p-4">
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted sm:text-xs">Schlaf im Schnitt</p>
-              <p className="mt-2 text-xl font-semibold tabular-nums text-ink sm:text-2xl">{formatMetric(metricAverage("sleep"))}<span className="ml-1 text-xs font-medium text-muted">Std.</span></p>
-              <p className="mt-1 text-[10px] text-muted sm:text-xs">Durchschnitt deiner Schlaf-Einträge</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-ink sm:text-2xl">{formatMetric(weekMetricAverage("sleep"))}<span className="ml-1 text-xs font-medium text-muted">Std.</span></p>
+              <p className="mt-1 text-[10px] text-muted sm:text-xs">Durchschnitt der letzten 7 Tage</p>
             </article>
             <article className="rounded-2xl border border-line bg-white/80 p-3.5 shadow-card sm:p-4">
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted sm:text-xs">Kalorien im Schnitt</p>
-              <p className="mt-2 text-xl font-semibold tabular-nums text-ink sm:text-2xl">{formatMetric(metricAverage("kcal"), 0)}<span className="ml-1 text-xs font-medium text-muted">kcal</span></p>
-              <p className="mt-1 text-[10px] text-muted sm:text-xs">Durchschnitt deiner Tageswerte</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-ink sm:text-2xl">{formatMetric(weekMetricAverage("kcal"), 0)}<span className="ml-1 text-xs font-medium text-muted">kcal</span></p>
+              <p className="mt-1 text-[10px] text-muted sm:text-xs">Durchschnitt der letzten 7 Tage</p>
             </article>
           </div>
 
