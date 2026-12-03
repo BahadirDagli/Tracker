@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Daymark MyFitnessPal Sync",
+  "version": "1.0.0",
+  "description": "Übernimmt die Tageswerte aus dem angemeldeten MyFitnessPal-Tagebuch in Daymark.",
+  "permissions": ["storage", "alarms", "tabs", "scripting"],
+  "host_permissions": [
+    "https://www.myfitnesspal.com/*",
+    "https://myfitnesspal.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": { "service_worker": "service-worker.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Daymark MFP Sync" },
+  "content_scripts": [
+    {
+      "matches": ["https://www.myfitnesspal.com/*", "https://myfitnesspal.com/*"],
+      "js": ["mfp-content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

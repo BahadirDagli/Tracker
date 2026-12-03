@@ -104,6 +104,18 @@ function getDateKey(date: Date) {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
+function getBerlinDateKey(offsetDays = 0) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Europe/Berlin",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return new Date(Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day) + offsetDays))
+    .toISOString().slice(0, 10);
+}
+
 function getMonthKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
@@ -724,6 +736,21 @@ function saveTrackerValue(dateKey: string, field: TrackerField, value: string) {
   return syncCloudDay(dateKey);
 }
 
+function saveTrackerValues(dateKey: string, imported: Pick<TrackerValues, "kcal" | "protein" | "carbs" | "fat">) {
+  const currentValues = getStoredTrackerDays()[dateKey] ?? { ...emptyTrackerValues };
+  memoryTrackerDays = {
+    ...getStoredTrackerDays(),
+    [dateKey]: { ...currentValues, ...imported },
+  };
+  try {
+    localStorage.setItem(trackerStorageKey, JSON.stringify({ days: memoryTrackerDays }));
+  } catch {
+    // Keep imported values in memory if browser storage is unavailable.
+  }
+  window.dispatchEvent(new Event(changeEvent));
+  return syncCloudDay(dateKey);
+}
+
 function MetricTrendCard({
   field,
   label,
@@ -1043,6 +1070,8 @@ export default function Home() {
   const [authError, setAuthError] = useState("");
   const [syncStatus, setSyncStatus] = useState(supabaseConfigured ? "checking" : "local");
   const [cloudError, setCloudError] = useState("");
+  const [mfpImportMessage, setMfpImportMessage] = useState("");
+  const [mfpImportError, setMfpImportError] = useState("");
   const [syncAttempt, setSyncAttempt] = useState(0);
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
   const [calendarMonth, setCalendarMonth] = useState("");
@@ -1078,6 +1107,64 @@ export default function Home() {
       subscription.unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    function handleMfpImport(event: Event) {
+      const detail = (event as CustomEvent<Record<string, unknown>>).detail;
+      if (!detail || typeof detail.requestId !== "string") return;
+      const respond = (status: string, message?: string) => {
+        window.dispatchEvent(new CustomEvent("daymark:mfp-import-result", {
+          detail: { requestId: detail.requestId, status, message },
+        }));
+      };
+
+      if (!supabaseConfigured || !supabase) {
+        setMfpImportError("Für die automatische Übernahme muss die Cloud-Synchronisierung eingerichtet sein.");
+        respond("not_ready");
+        return;
+      }
+      if (!user) {
+        setMfpImportError("Melde dich in Daymark an, bevor du Werte importierst.");
+        respond("signed_out");
+        return;
+      }
+      if (activeCloudUserId !== user.id) {
+        respond("not_ready");
+        return;
+      }
+
+      const date = detail.date;
+      if (typeof date !== "string" || ![getBerlinDateKey(-1), getBerlinDateKey(0)].includes(date)) {
+        setMfpImportError("Der Import nimmt nur Werte von heute oder gestern an.");
+        respond("invalid_date");
+        return;
+      }
+      const metrics = [detail.kcal, detail.carbs, detail.fat, detail.protein];
+      if (metrics.some((value) => typeof value !== "number" || !Number.isFinite(value) || value < 0)) {
+        setMfpImportError("MyFitnessPal hat keine gültigen Tageswerte geliefert.");
+        respond("invalid_values");
+        return;
+      }
+
+      setMfpImportError("");
+      setMfpImportMessage(`Übernehme MyFitnessPal-Werte für ${date} …`);
+      void saveTrackerValues(date, {
+        kcal: String(metrics[0]),
+        carbs: String(metrics[1]),
+        fat: String(metrics[2]),
+        protein: String(metrics[3]),
+      }).then(() => {
+        setMfpImportMessage(`Vier Werte für ${date} wurden in Daymark gespeichert.`);
+        respond("ok");
+      }).catch(() => {
+        setMfpImportError("Die Werte wurden gelesen, aber nicht mit Supabase gespeichert.");
+        respond("save_failed");
+      });
+    }
+
+    window.addEventListener("daymark:mfp-import", handleMfpImport);
+    return () => window.removeEventListener("daymark:mfp-import", handleMfpImport);
+  }, [user]);
 
   useEffect(() => {
     if (!supabase || !user) {
@@ -1516,6 +1603,8 @@ export default function Home() {
                 </div>
               </div>
             </div>
+            {mfpImportMessage && <p role="status" className="mt-3 px-1 text-xs text-forest">{mfpImportMessage}</p>}
+            {mfpImportError && <p role="alert" className="mt-3 px-1 text-xs text-red-700">{mfpImportError}</p>}
           </section>
 
           <section aria-labelledby="habits-heading" className="rounded-[2rem] border border-line bg-white/80 p-5 shadow-card sm:p-7">

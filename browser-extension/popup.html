@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Daymark MFP Sync</title>
+    <style>
+      :root { color-scheme: light; font-family: system-ui, sans-serif; color: #23352a; background: #f7f8f4; }
+      body { width: 320px; margin: 0; padding: 18px; }
+      h1 { margin: 0 0 14px; font-size: 17px; }
+      label { display: grid; gap: 5px; margin: 11px 0; font-size: 12px; font-weight: 600; }
+      input[type="url"], input[type="time"] { box-sizing: border-box; width: 100%; padding: 9px 10px; border: 1px solid #d6ddd4; border-radius: 9px; background: white; font: inherit; }
+      .toggle { display: flex; align-items: center; gap: 8px; }
+      button { padding: 9px 12px; border: 0; border-radius: 9px; background: #294b3c; color: white; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+      button.secondary { border: 1px solid #d6ddd4; background: white; color: #294b3c; }
+      .buttons { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 13px; }
+      #status { min-height: 36px; margin: 14px 0 0; padding: 9px 10px; border-radius: 9px; background: white; color: #536258; font-size: 11px; line-height: 1.4; }
+      .hint { margin: 8px 0 0; color: #718076; font-size: 10px; line-height: 1.45; }
+    </style>
+  </head>
+  <body>
+    <h1>MyFitnessPal → Daymark</h1>
+    <label>Daymark-Adresse
+      <input id="tracker-url" type="url" placeholder="https://dein-tracker.vercel.app" required>
+    </label>
+    <label>Automatisch täglich um
+      <input id="sync-time" type="time" value="08:00">
+    </label>
+    <label class="toggle"><input id="enabled" type="checkbox"> Täglichen Abruf aktivieren</label>
+    <div class="buttons">
+      <button id="save">Einstellungen speichern</button>
+      <button id="sync-now" class="secondary">Jetzt abrufen</button>
+      <button id="sync-today" class="secondary">Heutigen Zwischenstand abrufen</button>
+      <button id="send-pending" class="secondary">Ausstehende Werte senden</button>
+    </div>
+    <p id="status" role="status">Lade Status …</p>
+    <p class="hint">Der Browser muss zur geplanten Zeit laufen. MyFitnessPal muss dort noch angemeldet sein; ein CAPTCHA wird nicht automatisiert.</p>
+    <script src="popup.js"></script>
+  </body>
+</html>
