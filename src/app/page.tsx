@@ -1535,7 +1535,7 @@ export default function Home() {
             </article>
           </div>
 
-          <div className="mt-3 grid gap-2.5 sm:gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="mt-3">
             <TodoListCard
               todos={history.todos}
               selectedDayKey={activeDayKey}
@@ -1550,21 +1550,10 @@ export default function Home() {
               todayKey={todayKey}
               currentWeekStart={currentWeekStart}
             />
-            <div className="flex flex-wrap items-center justify-between gap-2 md:col-span-2 xl:col-span-3">
-              <p className="text-xs font-medium text-muted">Verlauf bis {activeDayLabel.toLowerCase()}</p>
-              <div role="group" aria-label="Zeitraum für Diagramme" className="inline-flex rounded-full border border-line bg-white p-1">
-                {([ ["week", "1 Woche"], ["month", "1 Monat"], ["quarter", "3 Monate"] ] as const).map(([range, label]) => (
-                  <button key={range} type="button" aria-pressed={graphRange === range} onClick={() => setGraphRange(range)} className={`rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest ${graphRange === range ? "bg-forest text-white" : "text-muted hover:bg-mist hover:text-ink"}`}>{label}</button>
-                ))}
-              </div>
-            </div>
-            <MonthMetricChart title="Gewicht" unit="kg" points={graphMetricPoints("weight")} color="#294b3c" rangeLabel={graphRangeLabels[graphRange]} />
-            <MonthMetricChart title="Schlaf" unit="Std." points={graphMetricPoints("sleep")} color="#68876f" rangeLabel={graphRangeLabels[graphRange]} />
-            <MonthMetricChart title="Kalorien" unit="kcal" points={graphMetricPoints("kcal")} color="#9cae64" rangeLabel={graphRangeLabels[graphRange]} />
           </div>
         </section>
 
-        <section id="heute" className="grid gap-6 lg:grid-cols-[1.05fr_0.95fr] lg:gap-8">
+        <section id="heute" className="space-y-6">
           <section aria-labelledby="tracker-heading" className="rounded-[2rem] border border-line bg-white/80 p-5 shadow-card sm:p-7">
             <div className="mb-5 flex items-end justify-between px-1">
               <div>
@@ -1645,6 +1634,25 @@ export default function Home() {
             </ul>
             <p className="mt-5 px-1 text-center text-xs text-muted">Ein Tippen genügt, um deinen Fortschritt festzuhalten.</p>
           </section>
+        </section>
+
+        <section aria-labelledby="charts-heading" className="mt-6 rounded-[2rem] border border-line bg-white/80 p-4 shadow-card sm:mt-8 sm:p-7">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 px-1">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">Auswertung</p>
+              <h2 id="charts-heading" className="mt-1 text-xl font-semibold tracking-tight text-ink sm:text-2xl">Verlauf bis {activeDayLabel.toLowerCase()}</h2>
+            </div>
+            <div role="group" aria-label="Zeitraum für Diagramme" className="inline-flex rounded-full border border-line bg-white p-1">
+              {([ ["week", "1 Woche"], ["month", "1 Monat"], ["quarter", "3 Monate"] ] as const).map(([range, label]) => (
+                <button key={range} type="button" aria-pressed={graphRange === range} onClick={() => setGraphRange(range)} className={`rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest ${graphRange === range ? "bg-forest text-white" : "text-muted hover:bg-mist hover:text-ink"}`}>{label}</button>
+              ))}
+            </div>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <MonthMetricChart title="Gewicht" unit="kg" points={graphMetricPoints("weight")} color="#294b3c" rangeLabel={graphRangeLabels[graphRange]} />
+            <MonthMetricChart title="Schlaf" unit="Std." points={graphMetricPoints("sleep")} color="#68876f" rangeLabel={graphRangeLabels[graphRange]} />
+            <MonthMetricChart title="Kalorien" unit="kcal" points={graphMetricPoints("kcal")} color="#9cae64" rangeLabel={graphRangeLabels[graphRange]} />
+          </div>
         </section>
 
         <section aria-labelledby="calendar-heading" className="mt-6 rounded-[2rem] border border-line bg-white/80 p-4 shadow-card sm:mt-8 sm:p-7">
