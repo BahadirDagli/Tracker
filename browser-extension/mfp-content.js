@@ -3,8 +3,18 @@
   // MyFitnessPal redirects the diary to a localized path such as /de/food/diary.
   if (!/\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?food\/diary\/?$/i.test(url.pathname)) return;
 
-  const date = url.searchParams.get("date");
-  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+  // MyFitnessPal omits the date query parameter for today's diary, but keeps
+  // it for earlier days. Use Berlin's current date when the parameter is absent.
+  const queryDate = url.searchParams.get("date");
+  const berlinParts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Europe/Berlin",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const berlinValues = Object.fromEntries(berlinParts.map(({ type, value }) => [type, value]));
+  const date = queryDate || `${berlinValues.year}-${berlinValues.month}-${berlinValues.day}`;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
 
   let sent = false;
   const startedAt = Date.now();
