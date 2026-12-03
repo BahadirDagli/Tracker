@@ -1,6 +1,7 @@
 (() => {
   const url = new URL(window.location.href);
-  if (!/\/food\/diary\/?$/.test(url.pathname)) return;
+  // MyFitnessPal redirects the diary to a localized path such as /de/food/diary.
+  if (!/\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?food\/diary\/?$/i.test(url.pathname)) return;
 
   const date = url.searchParams.get("date");
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
