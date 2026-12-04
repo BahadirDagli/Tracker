@@ -1569,8 +1569,8 @@ export default function Home() {
                 <input type="number" min="0" step="0.1" inputMode="decimal" value={trackerValues.weight} onChange={(event) => updateTracker("weight", event.target.value)} placeholder="—" aria-label="Gewicht in Kilogramm" className="h-9 w-full bg-transparent text-lg font-semibold text-ink outline-none placeholder:text-[#c4c8c0]" />
               </label>
               <label className="grid gap-1.5 rounded-2xl border border-line bg-white p-3">
-                <span className="text-xs font-medium text-muted">Schlaf <span className="text-[10px]">Std.</span></span>
-                <input type="number" min="0" step="0.25" inputMode="decimal" value={trackerValues.sleep} onChange={(event) => updateTracker("sleep", event.target.value)} placeholder="—" aria-label="Schlaf in Stunden" className="h-9 w-full bg-transparent text-lg font-semibold text-ink outline-none placeholder:text-[#c4c8c0]" />
+                <span className="text-xs font-medium text-muted">Schlaf aus Apple Health <span className="text-[10px]">Std.</span></span>
+                <input type="number" value={trackerValues.sleep} readOnly placeholder="Noch nicht synchronisiert" aria-label="Schlafdauer aus Apple Health in Stunden" className="h-9 w-full cursor-default bg-transparent text-lg font-semibold text-ink outline-none placeholder:text-xs placeholder:font-normal placeholder:text-muted" />
               </label>
               <label className="grid gap-1.5 rounded-2xl border border-line bg-white p-3">
                 <span className="text-xs font-medium text-muted">Kalorien <span className="text-[10px]">kcal</span></span>
