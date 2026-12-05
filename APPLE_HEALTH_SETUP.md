@@ -1,42 +1,16 @@
 # Apple-Health-Schlafsync
 
-Das Dashboard kann den Schlafwert über `POST /api/health/sleep` entgegennehmen. Ein iPhone-Kurzbefehl liest Schlaf aus Apple Health und sendet:
+Nach der Supabase-Migration `supabase/add_sleep_samples.sql` nimmt `POST /api/health/sleep` ein JSON-Objekt mit lokalem Aufwachdatum und Schlafproben an:
 
 ```json
-{
-  "date": "2026-12-04",
-  "sleepHours": 7.25
-}
+{"date":"2026-12-05","samples":[{"start":"2026-12-04T23:10:00+01:00","end":"2026-12-04T23:38:00+01:00","stage":"Core"},{"start":"2026-12-04T23:38:00+01:00","end":"2026-12-05T00:04:00+01:00","stage":"Tief"}]}
 ```
 
-`date` ist der lokale Aufwachtag im Format `YYYY-MM-DD`; `sleepHours` ist die Gesamtdauer als Stunden. Der Endpunkt aktualisiert ausschließlich `daily_entries.sleep` für den konfigurierten Nutzer und Tag.
+Stages accepted: `Wach`, `REM`, `Core`, `Tief`, `Asleep`. The server stores each interval in `sleep_samples`, and sums all stages except `Wach` into `daily_entries.sleep`. The dashboard displays a phase timeline only when samples exist for the selected date. Manual sleep entry remains available and does not create a phase chart.
 
-## Servervariablen
+## Required Vercel variables
+- `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`), server-only
+- `HEALTH_SYNC_USER_ID`
+- `HEALTH_SYNC_TOKEN`
 
-In Vercel unter **Project → Settings → Environment Variables** für Production setzen:
-
-- `SUPABASE_SECRET_KEY`: der serverseitige Secret API Key des Supabase-Projekts. Alternativ wird `SUPABASE_SERVICE_ROLE_KEY` unterstützt. Niemals mit `NEXT_PUBLIC_` benennen oder im Browser verwenden.
-- `HEALTH_SYNC_USER_ID`: UUID des eigenen Nutzers aus **Supabase → Authentication → Users**.
-- `HEALTH_SYNC_TOKEN`: ein eigenes zufälliges Geheimnis, das auch im iPhone-Kurzbefehl als Bearer-Token hinterlegt wird.
-
-Ein Token kannst du in PowerShell erzeugen:
-
-```powershell
-$tokenBytes = New-Object byte[] 32
-$tokenGenerator = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-$tokenGenerator.GetBytes($tokenBytes)
-[BitConverter]::ToString($tokenBytes).Replace('-', '').ToLower()
-```
-
-Die Werte gehören in Vercel und gegebenenfalls in die ignorierte lokale `.env.local`, niemals in Git. Nach dem Eintragen in Vercel neu deployen.
-
-## iPhone-Kurzbefehl
-
-Der Kurzbefehl sendet per HTTPS an `https://<deine-vercel-domain>/api/health/sleep`:
-
-- Methode: `POST`
-- Header `Authorization`: `Bearer <HEALTH_SYNC_TOKEN>`
-- Header `Content-Type`: `application/json`
-- JSON-Felder: `date` und `sleepHours` wie oben
-
-Die Automatisierung sollte nach dem Aufwachen laufen, damit die Apple Watch ihre Schlafdaten bereits mit der Health-App synchronisiert hat. Beim ersten Durchlauf muss der Zugriff auf Schlafdaten erlaubt werden. Für die Schlafdauer nur Schlafphasen aufsummieren; `Wach` und `Im Bett` nicht mitzählen. Erst nach erfolgreichem Test den automatischen Zeitplan aktivieren.
+After adding variables or code, redeploy. The iPhone Shortcut will POST to `https://trackerstats-teal.vercel.app/api/health/sleep` with `Authorization: Bearer <HEALTH_SYNC_TOKEN>`, `Content-Type: application/json`, and the JSON above. Filter out `In Bed`, keep `Awake` for the chart, and send all stage samples for the wake date.

@@ -84,6 +84,7 @@ type MonthPoint = {
 };
 
 type GraphRange = "week" | "month" | "quarter";
+type SleepStageSample = { start: string; end: string; stage: "awake" | "rem" | "core" | "deep" | "asleep" };
 
 type TodoScope = "day" | "week";
 type TodoListView = TodoScope | "overdue";
@@ -1059,6 +1060,22 @@ function MonthMetricChart({
   );
 }
 
+function SleepStagesChart({ samples }: { samples: SleepStageSample[] }) {
+  const stages = { awake: ["Wach", "#d8a56a"], rem: ["REM", "#b59ad8"], core: ["Kern", "#6e9bd2"], deep: ["Tief", "#365b91"], asleep: ["Schlaf", "#6e9bd2"] } as const;
+  const start = Math.min(...samples.map((sample) => Date.parse(sample.start)));
+  const end = Math.max(...samples.map((sample) => Date.parse(sample.end)));
+  const span = Math.max(1, end - start);
+  const time = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
+  return <section aria-label="Schlafphasen aus Apple Health" className="col-span-2 rounded-2xl border border-line bg-white p-4">
+    <div className="mb-4"><h3 className="font-semibold text-ink">Schlafphasen</h3><p className="text-xs text-muted">Apple-Health-Aufzeichnung dieser Nacht</p></div>
+    <div className="relative h-12 overflow-hidden rounded-xl bg-mist" role="img" aria-label={`${samples.length} Schlafphasen von ${time.format(start)} bis ${time.format(end)}`}>
+      {samples.map((sample, index) => { const left = ((Date.parse(sample.start) - start) / span) * 100; const width = Math.max(0.7, ((Date.parse(sample.end) - Date.parse(sample.start)) / span) * 100); return <span key={`${sample.start}-${index}`} title={`${stages[sample.stage][0]} · ${time.format(Date.parse(sample.start))}–${time.format(Date.parse(sample.end))}`} className="absolute inset-y-0" style={{ left: `${left}%`, width: `${Math.min(width, 100 - left)}%`, backgroundColor: stages[sample.stage][1] }} />; })}
+    </div>
+    <div className="mt-2 flex justify-between text-[10px] tabular-nums text-muted"><span>{time.format(start)}</span><span>{time.format(end)}</span></div>
+    <div className="mt-3 flex flex-wrap gap-4">{(["awake", "rem", "core", "deep"] as const).map((stage) => <span key={stage} className="inline-flex items-center gap-1.5 text-xs text-muted"><i className="size-2.5 rounded-sm" style={{ backgroundColor: stages[stage][1] }} />{stages[stage][0]}</span>)}</div>
+  </section>;
+}
+
 export default function Home() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(!supabaseConfigured);
@@ -1076,6 +1093,7 @@ export default function Home() {
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
   const [calendarMonth, setCalendarMonth] = useState("");
   const [graphRange, setGraphRange] = useState<GraphRange>("month");
+  const [sleepSamples, setSleepSamples] = useState<SleepStageSample[]>([]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => setCalendarMonth(getMonthKey(new Date())));
@@ -1272,6 +1290,18 @@ export default function Home() {
   const week = JSON.parse(weekSnapshot) as WeekDay[];
   const todayKey = week.find((day) => day.isToday)?.key ?? "";
   const activeDayKey = selectedDayKey ?? todayKey;
+  useEffect(() => {
+    let active = true;
+    if (!supabase || !user || !activeDayKey) return;
+    void supabase.from("sleep_samples").select("start, end_at, stage")
+      .eq("user_id", user.id).eq("sleep_date", activeDayKey).order("start", { ascending: true })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) { setSleepSamples([]); return; }
+        setSleepSamples((data ?? []).map((row) => ({ start: row.start, end: row.end_at, stage: row.stage })) as SleepStageSample[]);
+      });
+    return () => { active = false; };
+  }, [user, activeDayKey, syncAttempt]);
   const trackerWeekSnapshot = useSyncExternalStore(
     subscribeToCompleted,
     getTrackerWeekSnapshot,
@@ -1569,8 +1599,8 @@ export default function Home() {
                 <input type="number" min="0" step="0.1" inputMode="decimal" value={trackerValues.weight} onChange={(event) => updateTracker("weight", event.target.value)} placeholder="—" aria-label="Gewicht in Kilogramm" className="h-9 w-full bg-transparent text-lg font-semibold text-ink outline-none placeholder:text-[#c4c8c0]" />
               </label>
               <label className="grid gap-1.5 rounded-2xl border border-line bg-white p-3">
-                <span className="text-xs font-medium text-muted">Schlaf aus Apple Health <span className="text-[10px]">Std.</span></span>
-                <input type="number" value={trackerValues.sleep} readOnly placeholder="Noch nicht synchronisiert" aria-label="Schlafdauer aus Apple Health in Stunden" className="h-9 w-full cursor-default bg-transparent text-lg font-semibold text-ink outline-none placeholder:text-xs placeholder:font-normal placeholder:text-muted" />
+                <span className="text-xs font-medium text-muted">Schlaf <span className="text-[10px]">Std. · manuell oder Apple Health</span></span>
+                <input type="number" min="0" max="24" step="0.1" inputMode="decimal" value={trackerValues.sleep} onChange={(event) => updateTracker("sleep", event.target.value)} placeholder="—" aria-label="Schlafdauer in Stunden" className="h-9 w-full bg-transparent text-lg font-semibold text-ink outline-none placeholder:text-[#c4c8c0]" />
               </label>
               <label className="grid gap-1.5 rounded-2xl border border-line bg-white p-3">
                 <span className="text-xs font-medium text-muted">Kalorien <span className="text-[10px]">kcal</span></span>
@@ -1592,6 +1622,7 @@ export default function Home() {
                 </div>
               </div>
             </div>
+            {user && sleepSamples.length > 0 && <SleepStagesChart samples={sleepSamples} />}
             {mfpImportMessage && <p role="status" className="mt-3 px-1 text-xs text-forest">{mfpImportMessage}</p>}
             {mfpImportError && <p role="alert" className="mt-3 px-1 text-xs text-red-700">{mfpImportError}</p>}
           </section>
