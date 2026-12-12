@@ -59,6 +59,10 @@ export async function POST(request: Request) {
   const sleepHours = Math.round((sleepSeconds / 3600) * 100) / 100;
   const supabase = createClient(supabaseUrl, supabaseSecretKey, { auth: { autoRefreshToken: false, persistSession: false } });
   const rows = samples.map((sample) => ({ user_id: userId, sleep_date: date, start: sample.start, end_at: sample.end, stage: sample.stage }));
+  // Replace the whole night: a re-sync with corrected stages must not leave
+  // the old intervals behind next to the new ones.
+  const { error: deleteError } = await supabase.from("sleep_samples").delete().eq("user_id", userId).eq("sleep_date", date);
+  if (deleteError) return NextResponse.json({ error: "Alte Schlafphasen konnten nicht ersetzt werden." }, { status: 500 });
   const { error: sampleError } = await supabase.from("sleep_samples").upsert(rows, { onConflict: "user_id,sleep_date,start,end_at,stage" });
   if (sampleError) return NextResponse.json({ error: "Schlafphasen konnten nicht gespeichert werden. Prüfe, ob die Supabase-Migration ausgeführt wurde." }, { status: 500 });
 

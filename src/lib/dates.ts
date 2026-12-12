@@ -16,16 +16,11 @@ export function parseDateKey(dateKey: string) {
   return new Date(`${dateKey}T12:00:00`);
 }
 
-export function getBerlinDateKey(offsetDays = 0) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Europe/Berlin",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
-  return new Date(Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day) + offsetDays))
-    .toISOString().slice(0, 10);
+/** Today's local date key, shifted by `offsetDays`. */
+export function getLocalDateKey(offsetDays = 0) {
+  const date = new Date();
+  date.setDate(date.getDate() + offsetDays);
+  return getDateKey(date);
 }
 
 export function getMonthKey(date: Date) {

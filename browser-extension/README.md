@@ -14,7 +14,7 @@ Die Erweiterung läuft in Chrome oder Edge in deinem normalen Browserprofil. Sie
 ## Laufzeit und Datenschutz
 
 - Die Erweiterung speichert lokal nur die Daymark-Adresse, den Zeitplan, den letzten Importstatus und eventuell noch nicht übertragene Tageswerte.
-- Der automatische Tageslauf liest den Vortag nach Europe/Berlin und läuft höchstens einmal pro Datum. Manuelle Abrufe können die Werte für heute oder gestern erneut aktualisieren. Die Erweiterung liest nur die sichtbare Tagebuchseite und nutzt keine MyFitnessPal-API.
+- Der automatische Tageslauf liest den Vortag nach der Ortszeit des Geräts (wie Daymark) und läuft höchstens einmal pro Datum. Manuelle Abrufe können die Werte für heute oder gestern erneut aktualisieren. Die Erweiterung liest nur die sichtbare Tagebuchseite und nutzt keine MyFitnessPal-API.
 - Der Tageslauf benötigt einen laufenden Browser. Ein Alarm weckt den Computer nicht. Wenn Chrome/Edge geschlossen war oder der Computer schlief, wird der Lauf beim nächsten Browserstart nachgeholt.
 - Läuft die MyFitnessPal-Sitzung ab, musst du dich im normalen Browser selbst anmelden. Wenn das Layout der Tagesübersicht geändert wird, kann die Erkennung angepasst werden.
 - Die Erweiterung schreibt über Daymarks angemeldete Supabase-Sitzung und die vorhandene Row-Level-Security. Sie speichert keine Supabase- oder MyFitnessPal-Zugangsdaten.
