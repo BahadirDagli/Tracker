@@ -8,9 +8,9 @@ export function SleepStagesChart({ samples }: { samples: SleepStageSample[] }) {
   const end = Math.max(...samples.map((sample) => Date.parse(sample.end)));
   const span = Math.max(1, end - start);
   const time = formatters.time;
-  return <section aria-label="Schlafphasen aus Apple Health" className="col-span-2 rounded-2xl border border-line bg-white p-4">
-    <div className="mb-4"><h3 className="font-semibold text-ink">Schlafphasen</h3><p className="text-xs text-muted">Apple-Health-Aufzeichnung dieser Nacht</p></div>
-    <div className="relative h-12 overflow-hidden rounded-xl bg-mist" role="img" aria-label={`${samples.length} Schlafphasen von ${time.format(start)} bis ${time.format(end)}`}>
+  return <section aria-label="Schlafphasen aus Apple Health" className="mt-2 rounded-2xl bg-surface-2 p-3">
+    <div className="mb-4"><h3 className="text-sm font-semibold text-ink">Schlafphasen</h3><p className="text-xs text-muted">Apple-Health-Aufzeichnung dieser Nacht</p></div>
+    <div className="relative h-12 overflow-hidden rounded-xl bg-surface" role="img" aria-label={`${samples.length} Schlafphasen von ${time.format(start)} bis ${time.format(end)}`}>
       {samples.map((sample, index) => { const left = ((Date.parse(sample.start) - start) / span) * 100; const width = Math.max(0.7, ((Date.parse(sample.end) - Date.parse(sample.start)) / span) * 100); return <span key={`${sample.start}-${index}`} title={`${stages[sample.stage][0]} · ${time.format(Date.parse(sample.start))}–${time.format(Date.parse(sample.end))}`} className="absolute inset-y-0" style={{ left: `${left}%`, width: `${Math.min(width, 100 - left)}%`, backgroundColor: stages[sample.stage][1] }} />; })}
     </div>
     <div className="mt-2 flex justify-between text-[10px] tabular-nums text-muted"><span>{time.format(start)}</span><span>{time.format(end)}</span></div>

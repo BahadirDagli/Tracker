@@ -8,25 +8,72 @@ import {
   clearLocalHistories,
   cloudUserStorageKey,
   getStoredDays,
+  getStoredEvents,
+  getStoredFeeds,
+  getStoredHabitDefinitions,
   getStoredTodos,
   getStoredTrackerDays,
+  hasCustomHabitDefinitions,
+  normalizeEvents,
+  normalizeFeeds,
+  normalizeHabitDefinitions,
   normalizeHabits,
   normalizeTodos,
   normalizeTrackerValues,
   readStorage,
   storeLocalHistories,
   writeStorage,
+  type CalendarEvent,
+  type CalendarFeed,
   type TodoItem,
   type TodoScope,
 } from "@/lib/local-store";
-import { emptyTrackerValues, trackerFields, type TrackerField, type TrackerValues } from "@/lib/tracker-config";
+import {
+  defaultHabits,
+  emptyTrackerValues,
+  extendedFields,
+  numericFields,
+  trackerFields,
+  type HabitDefinition,
+  type TrackerField,
+  type TrackerValues,
+} from "@/lib/tracker-config";
 
-type CloudMetrics = Record<TrackerField, number | null>;
+type CloudMetrics = Partial<Record<TrackerField, number | string | null>>;
 
 type CloudDailyEntry = CloudMetrics & {
   log_date: string;
   completed_habits: string[] | null;
 };
+
+type CloudHabitRow = {
+  id: string;
+  name: string;
+  detail: string | null;
+  icon: string;
+  weekly_target: number;
+  sort_order: number;
+  archived: boolean;
+  start_date: string | null;
+  updated_at: string;
+};
+
+type CloudEventRow = {
+  id: string;
+  title: string;
+  event_date: string;
+  start_time: string | null;
+  end_time: string | null;
+  location: string | null;
+  created_at: string;
+  deleted_at: string | null;
+};
+
+type CloudFeedRow = { id: string; name: string; url: string; color: string };
+
+/** Postgres / PostgREST codes for a table or column that does not exist yet. */
+const MISSING_CODES = new Set(["42P01", "PGRST205", "42703", "PGRST204"]);
+const isMissingSchema = (error: { code?: string } | null) => Boolean(error?.code && MISSING_CODES.has(error.code));
 
 type CloudTodoRow = {
   id: string;
@@ -41,6 +88,8 @@ type CloudTodoRow = {
 
 let activeCloudUserId: string | null = null;
 let cloudTodosReady = false;
+/** True once migration 004 (custom habits, mood/notes, appointments) is in the database. */
+let cloudV4Ready = false;
 let cloudWriteQueue: Promise<void> = Promise.resolve();
 const cloudChangeVersions: Record<string, number> = {};
 
@@ -56,6 +105,10 @@ export function isCloudTodosReady() {
   return cloudTodosReady;
 }
 
+export function isCloudV4Ready() {
+  return cloudV4Ready;
+}
+
 /** Sends debounced writes right away, then resolves once every queued cloud write has finished. */
 export function waitForCloudWrites() {
   flushDebouncedDaySyncs();
@@ -64,6 +117,7 @@ export function waitForCloudWrites() {
 
 export function clearLocalCloudCopy() {
   cloudTodosReady = false;
+  cloudV4Ready = false;
   clearLocalHistories();
 }
 
@@ -102,6 +156,10 @@ function createPendingSet(storageKey: string) {
 
 const pendingSyncDates = createPendingSet("daymark-pending-sync");
 const pendingTodoDeletes = createPendingSet("daymark-pending-todo-deletes");
+const pendingEventDeletes = createPendingSet("daymark-pending-event-deletes");
+const pendingFeedDeletes = createPendingSet("daymark-pending-feed-deletes");
+/** Contains "all" while local habit definition changes have not reached the cloud. */
+const pendingHabitDefinitions = createPendingSet("daymark-pending-habit-defs");
 
 /* ------------------------------------------------------------------ */
 /* Row mapping                                                         */
@@ -113,15 +171,30 @@ function toNullableNumber(value: string) {
   return Number.isFinite(numericValue) ? numericValue : null;
 }
 
+/** The daily_entries columns this database has. */
+function cloudFields(): readonly TrackerField[] {
+  return cloudV4Ready ? trackerFields : trackerFields.filter((field) => !(extendedFields as readonly string[]).includes(field));
+}
+
 function toCloudMetrics(values: TrackerValues): CloudMetrics {
-  return Object.fromEntries(trackerFields.map((field) => [field, toNullableNumber(values[field])])) as CloudMetrics;
+  return Object.fromEntries(cloudFields().map((field) => [
+    field,
+    (numericFields as readonly string[]).includes(field) ? toNullableNumber(values[field]) : values[field].trim() || null,
+  ])) as CloudMetrics;
+}
+
+const legacyHabitIds = new Set(defaultHabits.map((habit) => habit.id));
+
+/** Before migration 004 the database only accepts the five original habit ids. */
+function cloudHabitIds(ids: string[]) {
+  return cloudV4Ready ? ids : ids.filter((id) => legacyHabitIds.has(id));
 }
 
 function makeCloudEntry(userId: string, dateKey: string) {
   return {
     user_id: userId,
     log_date: dateKey,
-    completed_habits: getStoredDays()[dateKey] ?? [],
+    completed_habits: cloudHabitIds(getStoredDays()[dateKey] ?? []),
     ...toCloudMetrics(getStoredTrackerDays()[dateKey] ?? emptyTrackerValues),
   };
 }
@@ -152,6 +225,61 @@ function fromCloudTodo(row: CloudTodoRow) {
   }])[0];
 }
 
+function makeCloudHabit(userId: string, habit: HabitDefinition) {
+  return {
+    user_id: userId,
+    id: habit.id,
+    name: habit.name,
+    detail: habit.detail || null,
+    icon: habit.icon,
+    weekly_target: habit.weeklyTarget,
+    sort_order: habit.sortOrder,
+    archived: habit.archived,
+    start_date: habit.startDate || null,
+    updated_at: habit.updatedAt || new Date().toISOString(),
+  };
+}
+
+function fromCloudHabits(rows: CloudHabitRow[]) {
+  return normalizeHabitDefinitions(rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    detail: row.detail ?? "",
+    icon: row.icon,
+    weeklyTarget: row.weekly_target,
+    sortOrder: row.sort_order,
+    archived: row.archived,
+    startDate: row.start_date ?? "",
+    updatedAt: row.updated_at,
+  })));
+}
+
+function makeCloudEvent(userId: string, event: CalendarEvent) {
+  return {
+    id: event.id,
+    user_id: userId,
+    title: event.title,
+    event_date: event.dateKey,
+    start_time: event.startTime,
+    end_time: event.endTime,
+    location: event.location || null,
+    created_at: event.createdAt || new Date().toISOString(),
+    deleted_at: null,
+  };
+}
+
+function fromCloudEvent(row: CloudEventRow) {
+  return normalizeEvents([{
+    id: row.id,
+    title: row.title,
+    dateKey: row.event_date,
+    startTime: row.start_time?.slice(0, 5) ?? null,
+    endTime: row.end_time?.slice(0, 5) ?? null,
+    location: row.location ?? "",
+    createdAt: row.created_at,
+  }])[0];
+}
+
 function localCacheBelongsToUser(userId: string) {
   const cachedUserId = readStorage(cloudUserStorageKey);
   return !cachedUserId || cachedUserId === userId;
@@ -165,9 +293,19 @@ export async function loadAndMigrateCloudHistory(userId: string, signal: AbortSi
   if (!supabase) throw new Error("Supabase ist nicht konfiguriert.");
   cloudTodosReady = false;
 
+  // Probe for migration 004 so an app update never breaks an older database.
+  const probe = await supabase.from("habits").select("id").limit(1).abortSignal(signal);
+  if (probe.error && !isMissingSchema(probe.error)) throw probe.error;
+  cloudV4Ready = !probe.error;
+  if (cloudV4Ready) {
+    const columns = await supabase.from("daily_entries").select("mood, note").limit(1).abortSignal(signal);
+    if (columns.error && !isMissingSchema(columns.error)) throw columns.error;
+    cloudV4Ready = !columns.error;
+  }
+
   const { data, error } = await supabase
     .from("daily_entries")
-    .select(["log_date", "completed_habits", ...trackerFields].join(", "))
+    .select(["log_date", "completed_habits", ...cloudFields()].join(", "))
     .order("log_date", { ascending: true })
     .abortSignal(signal);
   if (error) throw error;
@@ -191,11 +329,11 @@ export async function loadAndMigrateCloudHistory(userId: string, signal: AbortSi
     const localValues = localMetrics[row.log_date];
     if (!localValues || pendingDates.has(row.log_date)) return { ...row, user_id: userId };
     const localCloudMetrics = toCloudMetrics(localValues);
-    const filled = Object.fromEntries(trackerFields.map((field) => [field, row[field] ?? localCloudMetrics[field]])) as CloudMetrics;
+    const filled = Object.fromEntries(cloudFields().map((field) => [field, row[field] ?? localCloudMetrics[field] ?? null])) as CloudMetrics;
     return { ...row, user_id: userId, ...filled };
   });
   const missingMetricRows = localValuesForRemoteDays.filter((row, index) =>
-    !localRowDates.has(row.log_date) && trackerFields.some((field) => row[field] !== remoteRows[index][field]),
+    !localRowDates.has(row.log_date) && cloudFields().some((field) => (row[field] ?? null) !== (remoteRows[index][field] ?? null)),
   );
   const rowsToUpload = [...localOnlyRows, ...missingMetricRows];
 
@@ -215,12 +353,127 @@ export async function loadAndMigrateCloudHistory(userId: string, signal: AbortSi
   const mergedHabits: Record<string, string[]> = {};
   const mergedMetrics: Record<string, TrackerValues> = {};
   for (const row of mergedRows) {
-    mergedHabits[row.log_date] = normalizeHabits(row.completed_habits);
-    mergedMetrics[row.log_date] = normalizeTrackerValues(row);
+    const remoteHabits = normalizeHabits(row.completed_habits);
+    // Custom habits cannot be stored before migration 004; keep their local check marks.
+    const localOnlyHabits = cloudV4Ready ? [] : (localHabits[row.log_date] ?? []).filter((id) => !legacyHabitIds.has(id));
+    mergedHabits[row.log_date] = [...new Set([...remoteHabits, ...localOnlyHabits])];
+    // Keep a local mood/note if the database cannot store it yet.
+    mergedMetrics[row.log_date] = cloudV4Ready
+      ? normalizeTrackerValues(row)
+      : { ...normalizeTrackerValues(row), mood: localMetrics[row.log_date]?.mood ?? "", note: localMetrics[row.log_date]?.note ?? "" };
   }
 
   const mergedTodos = await loadAndMigrateCloudTodos(userId, signal, localBelongsToUser);
-  storeLocalHistories(mergedHabits, mergedMetrics, mergedTodos, userId);
+  const habitDefinitions = cloudV4Ready ? await loadAndMigrateCloudHabits(userId, signal, localBelongsToUser) : null;
+  const events = cloudV4Ready ? await loadAndMigrateCloudEvents(userId, signal, localBelongsToUser) : localBelongsToUser ? getStoredEvents() : [];
+  const feeds = cloudV4Ready ? await loadAndMigrateCloudFeeds(userId, signal, localBelongsToUser) : localBelongsToUser ? getStoredFeeds() : [];
+  storeLocalHistories({
+    habitDays: mergedHabits,
+    trackerDays: mergedMetrics,
+    todos: mergedTodos,
+    // Without the habits table keep this account's local definitions; drop another account's.
+    habitDefinitions: habitDefinitions ?? (localBelongsToUser ? undefined : null),
+    events,
+    feeds,
+  }, userId);
+}
+
+async function loadAndMigrateCloudHabits(userId: string, signal: AbortSignal, includeLocal: boolean) {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from("habits")
+    .select("id, name, detail, icon, weekly_target, sort_order, archived, start_date, updated_at")
+    .order("sort_order", { ascending: true })
+    .abortSignal(signal);
+  if (error) throw error;
+  const remote = fromCloudHabits((data ?? []) as unknown as CloudHabitRow[]);
+  const localCustom = includeLocal && hasCustomHabitDefinitions();
+  const localPending = localCustom && pendingHabitDefinitions.get(userId).has("all");
+  if (remote.length > 0 && !localPending) return remote;
+
+  // First start in the cloud, or local edits that have not been uploaded: local wins per habit.
+  const merged = new Map(remote.map((habit) => [habit.id, habit]));
+  (localCustom ? getStoredHabitDefinitions() : defaultHabits).forEach((habit) => merged.set(habit.id, habit));
+  const toUpload = [...merged.values()].sort((first, second) => first.sortOrder - second.sortOrder);
+  const { error: uploadError } = await supabase
+    .from("habits")
+    .upsert(toUpload.map((habit) => makeCloudHabit(userId, habit)), { onConflict: "user_id,id" })
+    .abortSignal(signal);
+  if (uploadError) throw uploadError;
+  pendingHabitDefinitions.remove(userId, "all");
+  return toUpload;
+}
+
+async function loadAndMigrateCloudEvents(userId: string, signal: AbortSignal, includeLocal: boolean) {
+  if (!supabase) return [];
+  const localEvents = includeLocal ? getStoredEvents() : [];
+  const { data, error } = await supabase
+    .from("calendar_events")
+    .select("id, title, event_date, start_time, end_time, location, created_at, deleted_at")
+    .order("event_date", { ascending: true })
+    .abortSignal(signal);
+  if (error) throw error;
+
+  const pendingDeletes = includeLocal ? pendingEventDeletes.get(userId) : new Set<string>();
+  if (pendingDeletes.size > 0) {
+    const { error: deleteError } = await supabase
+      .from("calendar_events")
+      .update({ deleted_at: new Date().toISOString() })
+      .eq("user_id", userId)
+      .in("id", [...pendingDeletes])
+      .abortSignal(signal);
+    if (deleteError) throw deleteError;
+    pendingDeletes.forEach((id) => pendingEventDeletes.remove(userId, id));
+  }
+
+  const remoteRows = (data ?? []) as unknown as CloudEventRow[];
+  const remoteIds = new Set(remoteRows.map((row) => row.id));
+  const deletedIds = new Set([...remoteRows.filter((row) => row.deleted_at).map((row) => row.id), ...pendingDeletes]);
+  const merged = new Map<string, CalendarEvent>();
+  for (const row of remoteRows) {
+    if (row.deleted_at || deletedIds.has(row.id)) continue;
+    const event = fromCloudEvent(row);
+    if (event) merged.set(event.id, event);
+  }
+  const localOnly = localEvents.filter((event) => !remoteIds.has(event.id) && !deletedIds.has(event.id));
+  localOnly.forEach((event) => merged.set(event.id, event));
+  if (localOnly.length) {
+    const { error: uploadError } = await supabase
+      .from("calendar_events")
+      .upsert(localOnly.map((event) => makeCloudEvent(userId, event)), { onConflict: "id" })
+      .abortSignal(signal);
+    if (uploadError) throw uploadError;
+  }
+  return [...merged.values()];
+}
+
+async function loadAndMigrateCloudFeeds(userId: string, signal: AbortSignal, includeLocal: boolean) {
+  if (!supabase) return [];
+  const localFeeds = includeLocal ? getStoredFeeds() : [];
+  const pendingDeletes = includeLocal ? pendingFeedDeletes.get(userId) : new Set<string>();
+  if (pendingDeletes.size > 0) {
+    const { error: deleteError } = await supabase
+      .from("calendar_feeds").delete().eq("user_id", userId).in("id", [...pendingDeletes]).abortSignal(signal);
+    if (deleteError) throw deleteError;
+    pendingDeletes.forEach((id) => pendingFeedDeletes.remove(userId, id));
+  }
+  const { data, error } = await supabase
+    .from("calendar_feeds")
+    .select("id, name, url, color")
+    .order("created_at", { ascending: true })
+    .abortSignal(signal);
+  if (error) throw error;
+  const remote = normalizeFeeds((data ?? []) as unknown as CloudFeedRow[]);
+  const remoteIds = new Set(remote.map((feed) => feed.id));
+  const localOnly = localFeeds.filter((feed) => !remoteIds.has(feed.id) && !pendingDeletes.has(feed.id));
+  if (localOnly.length) {
+    const { error: uploadError } = await supabase
+      .from("calendar_feeds")
+      .upsert(localOnly.map((feed) => ({ ...feed, user_id: userId })), { onConflict: "id" })
+      .abortSignal(signal);
+    if (uploadError) throw uploadError;
+  }
+  return [...remote, ...localOnly];
 }
 
 async function loadAndMigrateCloudTodos(userId: string, signal: AbortSignal, includeLocal: boolean) {
@@ -287,12 +540,14 @@ type CloudClient = NonNullable<typeof supabase>;
  * out (or todos are not set up, for todo writes) before it gets its turn.
  */
 function enqueueCloudWrite(
-  options: { requiresTodos?: boolean; before?: (userId: string) => void },
+  options: { requiresTodos?: boolean; requiresV4?: boolean; before?: (userId: string) => void },
   write: (client: CloudClient, userId: string) => Promise<void>,
 ): Promise<void> {
   const client = supabase;
   const userId = activeCloudUserId;
-  const canWrite = () => activeCloudUserId === userId && (!options.requiresTodos || cloudTodosReady);
+  const canWrite = () => activeCloudUserId === userId
+    && (!options.requiresTodos || cloudTodosReady)
+    && (!options.requiresV4 || cloudV4Ready);
   if (!client || !userId || !canWrite()) return Promise.resolve();
   options.before?.(userId);
   cloudWriteQueue = cloudWriteQueue.catch(() => undefined).then(async () => {
@@ -402,6 +657,55 @@ export function removeCloudTodo(id: string) {
   });
 }
 
+export function syncCloudHabitDefinitions(definitions: HabitDefinition[]) {
+  return enqueueCloudWrite({
+    requiresV4: true,
+    before: (userId) => pendingHabitDefinitions.add(userId, "all"),
+  }, async (client, userId) => {
+    const { error } = await client
+      .from("habits")
+      .upsert(definitions.map((habit) => makeCloudHabit(userId, habit)), { onConflict: "user_id,id" });
+    if (error) throw error;
+    pendingHabitDefinitions.remove(userId, "all");
+  });
+}
+
+export function syncCloudEvent(event: CalendarEvent) {
+  return enqueueCloudWrite({ requiresV4: true }, async (client, userId) => {
+    const { error } = await client.from("calendar_events").upsert(makeCloudEvent(userId, event), { onConflict: "id" });
+    if (error) throw error;
+  });
+}
+
+export function removeCloudEvent(id: string) {
+  return enqueueCloudWrite({
+    requiresV4: true,
+    before: (userId) => pendingEventDeletes.add(userId, id),
+  }, async (client, userId) => {
+    const { error } = await client.from("calendar_events").update({ deleted_at: new Date().toISOString() }).eq("id", id).eq("user_id", userId);
+    if (error) throw error;
+    pendingEventDeletes.remove(userId, id);
+  });
+}
+
+export function syncCloudFeed(feed: CalendarFeed) {
+  return enqueueCloudWrite({ requiresV4: true }, async (client, userId) => {
+    const { error } = await client.from("calendar_feeds").upsert({ ...feed, user_id: userId }, { onConflict: "id" });
+    if (error) throw error;
+  });
+}
+
+export function removeCloudFeed(id: string) {
+  return enqueueCloudWrite({
+    requiresV4: true,
+    before: (userId) => pendingFeedDeletes.add(userId, id),
+  }, async (client, userId) => {
+    const { error } = await client.from("calendar_feeds").delete().eq("id", id).eq("user_id", userId);
+    if (error) throw error;
+    pendingFeedDeletes.remove(userId, id);
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /* Snapshot for useSyncExternalStore                                   */
 /* ------------------------------------------------------------------ */
@@ -411,9 +715,15 @@ export type HistorySnapshot = {
   trackers: Record<string, TrackerValues>;
   todos: TodoItem[];
   todosCloudReady: boolean;
+  habitDefinitions: HabitDefinition[];
+  events: CalendarEvent[];
+  feeds: CalendarFeed[];
+  v4Ready: boolean;
 };
 
-export const emptyHistorySnapshot = '{"habits":{},"trackers":{},"todos":[],"todosCloudReady":false}';
+export const emptyHistorySnapshot = JSON.stringify({
+  habits: {}, trackers: {}, todos: [], todosCloudReady: false, habitDefinitions: [], events: [], feeds: [], v4Ready: false,
+} satisfies HistorySnapshot);
 
 export function getHistorySnapshot() {
   const snapshot: HistorySnapshot = {
@@ -421,6 +731,10 @@ export function getHistorySnapshot() {
     trackers: getStoredTrackerDays(),
     todos: getStoredTodos(),
     todosCloudReady: cloudTodosReady,
+    habitDefinitions: getStoredHabitDefinitions(),
+    events: getStoredEvents(),
+    feeds: getStoredFeeds(),
+    v4Ready: cloudV4Ready,
   };
   return JSON.stringify(snapshot);
 }

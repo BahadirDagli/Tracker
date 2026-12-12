@@ -1,5 +1,5 @@
 -- Daily habits and tracker values. Safe to rerun.
--- Keep the habit names in sync with src/lib/tracker-config.ts.
+-- The habit name check below is dropped again by 004 (custom habits).
 create table if not exists public.daily_entries (
   user_id uuid not null references auth.users (id) on delete cascade,
   log_date date not null,

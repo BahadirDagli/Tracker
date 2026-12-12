@@ -7,5 +7,6 @@ Alle Dateien in `migrations/` im Supabase **SQL Editor** in aufsteigender Reihen
 | `001_daily_entries.sql` | Habits und Tageswerte (`daily_entries`) |
 | `002_todos.sql` | Aufgabenliste (`todos`) |
 | `003_sleep_samples.sql` | Apple-Health-Schlafphasen (`sleep_samples`) |
+| `004_custom_habits_mood_calendar.sql` | Eigene Habits (`habits`), Stimmung + Notiz pro Tag, eigene Termine (`calendar_events`) und iCal-Abos (`calendar_feeds`) |
 
 Neue Änderungen bekommen eine neue Datei mit der nächsten Nummer, statt eine bestehende Datei zu kopieren.
