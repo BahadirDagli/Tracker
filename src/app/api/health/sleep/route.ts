@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
+import { isDateKeyFormat } from "@/lib/dates";
 
 type Stage = "awake" | "rem" | "core" | "deep" | "asleep";
 type Sample = { start: string; end: string; stage: Stage };
@@ -14,7 +15,7 @@ function isAuthorized(request: Request, expectedToken: string) {
 }
 
 function isDateKey(value: unknown): value is string {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  if (!isDateKeyFormat(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
@@ -61,12 +62,7 @@ export async function POST(request: Request) {
   const { error: sampleError } = await supabase.from("sleep_samples").upsert(rows, { onConflict: "user_id,sleep_date,start,end_at,stage" });
   if (sampleError) return NextResponse.json({ error: "Schlafphasen konnten nicht gespeichert werden. Prüfe, ob die Supabase-Migration ausgeführt wurde." }, { status: 500 });
 
-  const { data: updated, error: updateError } = await supabase.from("daily_entries").update({ sleep: sleepHours }).eq("user_id", userId).eq("log_date", date).select("log_date").maybeSingle();
-  if (updateError) return NextResponse.json({ error: "Gesamtschlafdauer konnte nicht gespeichert werden." }, { status: 500 });
-  if (!updated) {
-    const { error } = await supabase.from("daily_entries").insert({ user_id: userId, log_date: date, sleep: sleepHours });
-    if (error && error.code !== "23505") return NextResponse.json({ error: "Gesamtschlafdauer konnte nicht gespeichert werden." }, { status: 500 });
-    if (error?.code === "23505") await supabase.from("daily_entries").update({ sleep: sleepHours }).eq("user_id", userId).eq("log_date", date);
-  }
+  const { error: entryError } = await supabase.from("daily_entries").upsert({ user_id: userId, log_date: date, sleep: sleepHours }, { onConflict: "user_id,log_date" });
+  if (entryError) return NextResponse.json({ error: "Gesamtschlafdauer konnte nicht gespeichert werden." }, { status: 500 });
   return NextResponse.json({ ok: true, date, sleepHours, sampleCount: samples.length }, { headers: { "Cache-Control": "no-store" } });
 }
