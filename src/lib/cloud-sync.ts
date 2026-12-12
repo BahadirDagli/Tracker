@@ -56,8 +56,9 @@ export function isCloudTodosReady() {
   return cloudTodosReady;
 }
 
-/** Resolves once every queued cloud write has finished. */
+/** Sends debounced writes right away, then resolves once every queued cloud write has finished. */
 export function waitForCloudWrites() {
+  flushDebouncedDaySyncs();
   return cloudWriteQueue;
 }
 
@@ -301,7 +302,68 @@ function enqueueCloudWrite(
   return cloudWriteQueue;
 }
 
-export function syncCloudDay(dateKey: string) {
+type DebouncedDaySync = {
+  userId: string;
+  timer: ReturnType<typeof setTimeout>;
+  waiters: { resolve: () => void; reject: (error: unknown) => void }[];
+};
+
+const debouncedDaySyncs = new Map<string, DebouncedDaySync>();
+
+/** Delay before typed values are sent, so a value is not uploaded on every keystroke. */
+export const TYPING_SYNC_DELAY_MS = 800;
+
+function runDebouncedDaySync(dateKey: string) {
+  const entry = debouncedDaySyncs.get(dateKey);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  debouncedDaySyncs.delete(dateKey);
+  // Skip if another account signed in meanwhile; the pending marker set
+  // below makes the next load of the original account retry this day.
+  const write = activeCloudUserId === entry.userId ? syncCloudDay(dateKey) : Promise.resolve();
+  write.then(
+    () => entry.waiters.forEach(({ resolve }) => resolve()),
+    (error: unknown) => entry.waiters.forEach(({ reject }) => reject(error)),
+  );
+}
+
+/**
+ * Like syncCloudDay, but waits until no further change to the same day has
+ * happened for `delay` ms. The day is marked as pending immediately, so a
+ * reload before the upload still retries it.
+ */
+export function syncCloudDayDebounced(dateKey: string, delay = TYPING_SYNC_DELAY_MS): Promise<void> {
+  const userId = activeCloudUserId;
+  if (!supabase || !userId) return Promise.resolve();
+  pendingSyncDates.add(userId, dateKey);
+  const existing = debouncedDaySyncs.get(dateKey);
+  if (existing && existing.userId !== userId) runDebouncedDaySync(dateKey);
+  return new Promise((resolve, reject) => {
+    const entry = debouncedDaySyncs.get(dateKey);
+    if (entry) clearTimeout(entry.timer);
+    const waiters = [...(entry?.waiters ?? []), { resolve, reject }];
+    debouncedDaySyncs.set(dateKey, { userId, waiters, timer: setTimeout(() => runDebouncedDaySync(dateKey), delay) });
+  });
+}
+
+/** Sends every debounced day write now, e.g. before sign-out or when the page is hidden. */
+export function flushDebouncedDaySyncs() {
+  [...debouncedDaySyncs.keys()].forEach(runDebouncedDaySync);
+}
+
+export function syncCloudDay(dateKey: string): Promise<void> {
+  // An immediate write already contains the latest values of a debounced one.
+  const debounced = debouncedDaySyncs.get(dateKey);
+  if (debounced && debounced.userId === activeCloudUserId) {
+    clearTimeout(debounced.timer);
+    debouncedDaySyncs.delete(dateKey);
+    const write = syncCloudDay(dateKey);
+    write.then(
+      () => debounced.waiters.forEach(({ resolve }) => resolve()),
+      (error: unknown) => debounced.waiters.forEach(({ reject }) => reject(error)),
+    );
+    return write;
+  }
   let changeVersion = 0;
   return enqueueCloudWrite({
     before: (userId) => {

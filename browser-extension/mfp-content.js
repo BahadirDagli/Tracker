@@ -4,9 +4,9 @@
   if (!/\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?food\/diary\/?$/i.test(url.pathname)) return;
 
   // MyFitnessPal omits the date query parameter for today's diary, but keeps
-  // it for earlier days. Use Berlin's current date when the parameter is absent.
+  // it for earlier days. Use the device's local date when the parameter is absent.
   const queryDate = url.searchParams.get("date");
-  const date = queryDate || berlinDate(0);
+  const date = queryDate || localDate(0);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
 
   let sent = false;

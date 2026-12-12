@@ -28,7 +28,7 @@ async function scheduleDaily() {
   }
 }
 
-async function startCollection(date = berlinDate(-1)) {
+async function startCollection(date = localDate(-1)) {
   await setStatus("reading_mfp", `Lese MyFitnessPal für ${date} …`);
   const tab = await chrome.tabs.create({ url: "about:blank", active: false });
   await chrome.storage.local.set({ collecting: { date, tabId: tab.id } });
@@ -111,7 +111,7 @@ async function deliverPending() {
   throw new Error("Daymark antwortet nicht auf den Import. Prüfe, ob die aktuelle Daymark-Version mit dem Import-Code online veröffentlicht wurde. Danach Daymark neu laden und die ausstehenden Werte erneut senden.");
 }
 
-async function runSync(force = false, date = berlinDate(-1)) {
+async function runSync(force = false, date = localDate(-1)) {
   const settings = await getSettings();
   if (!settings.trackerUrl) throw new Error("Trage zuerst deine Daymark-Adresse ein.");
   const { pendingImport, collecting, lastImportedDate } = await chrome.storage.local.get(["pendingImport", "collecting", "lastImportedDate"]);
@@ -122,7 +122,7 @@ async function runSync(force = false, date = berlinDate(-1)) {
   try {
     if (pendingImport) {
       await deliverPending();
-      if (date === berlinDate(-1)) return;
+      if (date === localDate(-1)) return;
     }
     if (collecting?.date === date) {
       await setStatus("reading_mfp", `MyFitnessPal für ${date} wird bereits geladen …`);
@@ -154,7 +154,7 @@ chrome.runtime.onStartup.addListener(() => {
     const now = new Date();
     const afterScheduledTime = now.getHours() > settings.hour || (now.getHours() === settings.hour && now.getMinutes() >= settings.minute);
     const { lastImportedDate } = await chrome.storage.local.get("lastImportedDate");
-    if (settings.enabled && afterScheduledTime && lastImportedDate !== berlinDate(-1)) {
+    if (settings.enabled && afterScheduledTime && lastImportedDate !== localDate(-1)) {
       await runSync().catch(() => undefined);
     }
   })();
@@ -221,7 +221,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
   if (message.type === "SYNC_TODAY") {
-    void runSync(true, berlinDate(0)).then(() => sendResponse({ ok: true })).catch((error) => sendResponse({ error: error.message }));
+    void runSync(true, localDate(0)).then(() => sendResponse({ ok: true })).catch((error) => sendResponse({ error: error.message }));
     return true;
   }
   if (message.type === "DELIVER_PENDING") {

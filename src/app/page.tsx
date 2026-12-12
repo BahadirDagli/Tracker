@@ -17,7 +17,9 @@ import {
   loadAndMigrateCloudHistory,
   removeCloudTodo,
   setActiveCloudUserId,
+  flushDebouncedDaySyncs,
   syncCloudDay,
+  syncCloudDayDebounced,
   syncCloudTodo,
   waitForCloudWrites,
   type HistorySnapshot,
@@ -25,11 +27,11 @@ import {
 import {
   formatNumber,
   formatters,
-  getBerlinDateKey,
   getDateKey,
   getDateKeysEndingAt,
   getIsoWeekStart,
   getIsoWeekValue,
+  getLocalDateKey,
   getMonthKey,
   parseDateKey,
 } from "@/lib/dates";
@@ -125,7 +127,7 @@ export default function Home() {
       }
 
       const date = detail.date;
-      if (typeof date !== "string" || ![getBerlinDateKey(-1), getBerlinDateKey(0)].includes(date)) {
+      if (typeof date !== "string" || ![getLocalDateKey(-1), getLocalDateKey(0)].includes(date)) {
         setMfpImportError("Der Import nimmt nur Werte von heute oder gestern an.");
         respond("invalid_date");
         return;
@@ -196,6 +198,19 @@ export default function Home() {
       if (getActiveCloudUserId() === user.id) setActiveCloudUserId(null);
     };
   }, [user, syncAttempt]);
+
+  useEffect(() => {
+    // Send typed values that are still waiting for the debounce before the tab goes away.
+    const flushWhenHidden = () => {
+      if (document.visibilityState === "hidden") flushDebouncedDaySyncs();
+    };
+    document.addEventListener("visibilitychange", flushWhenHidden);
+    window.addEventListener("pagehide", flushDebouncedDaySyncs);
+    return () => {
+      document.removeEventListener("visibilitychange", flushWhenHidden);
+      window.removeEventListener("pagehide", flushDebouncedDaySyncs);
+    };
+  }, []);
 
   async function handleAuthSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -364,7 +379,7 @@ export default function Home() {
   function updateTracker(field: TrackerField, value: string) {
     if (!activeDayKey) return;
     saveTrackerValues(activeDayKey, { [field]: value });
-    watchCloudWrite(syncCloudDay(activeDayKey));
+    watchCloudWrite(syncCloudDayDebounced(activeDayKey));
   }
 
   function addTodo(item: TodoItem) {
