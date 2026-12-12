@@ -2,7 +2,7 @@
 
 ## 1. Create the Supabase project
 
-Create a project in Supabase, then open **SQL Editor** and run the contents of `supabase/schema.sql`. The table is protected by Row Level Security: signed-in users can only read and change rows whose `user_id` matches their account.
+Create a project in Supabase, then open **SQL Editor** and run every file in `supabase/migrations/` in order (see `supabase/README.md`). The tables are protected by Row Level Security: signed-in users can only read and change rows whose `user_id` matches their account.
 
 In **Project Settings → API**, copy the Project URL and the publishable key. Do not use a `service_role` or secret key in this app.
 

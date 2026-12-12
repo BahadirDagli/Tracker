@@ -1,18 +1,8 @@
+importScripts("shared.js");
+
 const DAILY_ALARM = "daymark-mfp-daily";
 const COLLECTION_ALARM = "daymark-mfp-collection-timeout";
 const DEFAULT_SETTINGS = { trackerUrl: "http://localhost:3000", enabled: false, hour: 8, minute: 0 };
-
-function berlinDate(offsetDays = 0) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Europe/Berlin",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
-  return new Date(Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day) + offsetDays))
-    .toISOString().slice(0, 10);
-}
 
 async function getSettings() {
   const { settings } = await chrome.storage.local.get("settings");

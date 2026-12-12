@@ -6,14 +6,7 @@
   // MyFitnessPal omits the date query parameter for today's diary, but keeps
   // it for earlier days. Use Berlin's current date when the parameter is absent.
   const queryDate = url.searchParams.get("date");
-  const berlinParts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Europe/Berlin",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const berlinValues = Object.fromEntries(berlinParts.map(({ type, value }) => [type, value]));
-  const date = queryDate || `${berlinValues.year}-${berlinValues.month}-${berlinValues.day}`;
+  const date = queryDate || berlinDate(0);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
 
   let sent = false;

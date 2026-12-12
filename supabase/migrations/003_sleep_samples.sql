@@ -1,3 +1,4 @@
+-- Apple Health sleep stages, written by /api/health/sleep. Safe to rerun.
 create table if not exists public.sleep_samples (
   user_id uuid not null references auth.users (id) on delete cascade,
   sleep_date date not null,

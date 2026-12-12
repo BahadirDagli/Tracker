@@ -1,6 +1,6 @@
 # Apple-Health-Schlafsync
 
-Nach der Supabase-Migration `supabase/add_sleep_samples.sql` nimmt `POST /api/health/sleep` ein JSON-Objekt mit lokalem Aufwachdatum und Schlafproben an:
+Nach der Supabase-Migration `supabase/migrations/003_sleep_samples.sql` nimmt `POST /api/health/sleep` ein JSON-Objekt mit lokalem Aufwachdatum und Schlafproben an:
 
 ```json
 {"date":"2026-12-05","samples":[{"start":"2026-12-04T23:10:00+01:00","end":"2026-12-04T23:38:00+01:00","stage":"Core"},{"start":"2026-12-04T23:38:00+01:00","end":"2026-12-05T00:04:00+01:00","stage":"Tief"}]}
