@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Daymark MyFitnessPal Sync",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Übernimmt die Tageswerte aus dem angemeldeten MyFitnessPal-Tagebuch in Daymark.",
   "permissions": ["storage", "alarms", "tabs", "scripting"],
   "host_permissions": [
     "https://www.myfitnesspal.com/*",
-    "https://myfitnesspal.com/*"
+    "https://myfitnesspal.com/*",
+    "https://api.myfitnesspal.com/*"
   ],
   "optional_host_permissions": [
     "https://*/*",

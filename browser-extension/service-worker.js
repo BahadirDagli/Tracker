@@ -176,14 +176,93 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
+function toNumber(value) {
+  const number = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function nutrientValue(contents, key) {
+  const entry = contents?.[key];
+  if (entry && typeof entry === "object") return toNumber(entry.value);
+  return toNumber(entry);
+}
+
+function energyKcal(contents) {
+  const energy = contents?.energy;
+  if (energy && typeof energy === "object") {
+    const value = toNumber(energy.value);
+    return /kilojoule|kj/i.test(String(energy.unit ?? "")) ? value / 4.184 : value;
+  }
+  return toNumber(contents?.calories ?? energy);
+}
+
+// Reads the day's totals from MyFitnessPal's own web endpoints. The token is
+// short-lived, comes from the logged-in MyFitnessPal tab and is never stored.
+async function fetchApiTotals(date, accessToken, userId) {
+  const params = new URLSearchParams({ entry_date: date, types: "diary_meal" });
+  params.append("fields[]", "nutritional_contents");
+  const response = await fetch(`https://api.myfitnesspal.com/v2/diary?${params}`, {
+    headers: {
+      Accept: "application/json",
+      Authorization: `Bearer ${accessToken}`,
+      "mfp-client-id": "mfp-main-js",
+      "mfp-user-id": userId,
+    },
+  });
+  if (!response.ok) throw new Error(`MyFitnessPal-Tagebuch antwortet mit ${response.status}`);
+  const data = await response.json();
+  const items = Array.isArray(data?.items) ? data.items : [];
+  const meals = items.filter((item) => item?.nutritional_contents && (!item.type || item.type === "diary_meal"));
+  // No meal summaries usually means the response shape changed; let the
+  // content script fall back to the visible Totals row instead of saving zeros.
+  if (meals.length === 0) throw new Error("MyFitnessPal-Tagebuch enthält keine Mahlzeiten-Summen");
+  const totals = { kcal: 0, carbs: 0, fat: 0, protein: 0 };
+  for (const meal of meals) {
+    const contents = meal.nutritional_contents;
+    totals.kcal += energyKcal(contents);
+    totals.carbs += nutrientValue(contents, "carbohydrates");
+    totals.fat += nutrientValue(contents, "fat");
+    totals.protein += nutrientValue(contents, "protein");
+  }
+  return {
+    kcal: Math.round(totals.kcal),
+    carbs: Math.round(totals.carbs * 10) / 10,
+    fat: Math.round(totals.fat * 10) / 10,
+    protein: Math.round(totals.protein * 10) / 10,
+  };
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message.type === "MFP_API_TOTALS") {
+    void (async () => {
+      const { collecting } = await chrome.storage.local.get("collecting");
+      if (!collecting || _sender.tab?.id !== collecting.tabId || message.date !== collecting.date) {
+        sendResponse({ ok: false });
+        return;
+      }
+      try {
+        const totals = await fetchApiTotals(message.date, message.accessToken, message.userId);
+        sendResponse({ ok: true, totals });
+      } catch (error) {
+        console.warn("MyFitnessPal JSON read failed, falling back to the page", error);
+        sendResponse({ ok: false });
+      }
+    })();
+    return true;
+  }
   if (message.type === "MFP_TOTALS" || message.type === "MFP_TOTALS_ERROR") {
     void (async () => {
       const { collecting } = await chrome.storage.local.get("collecting");
-      if (!collecting || _sender.tab?.id !== collecting.tabId || message.date !== collecting.date) return;
+      if (!collecting || _sender.tab?.id !== collecting.tabId) return;
+      const signedOut = message.type === "MFP_TOTALS_ERROR" && message.reason === "signed_out";
+      if (!signedOut && message.date !== collecting.date) return;
       await chrome.storage.local.remove("collecting");
       await chrome.alarms.clear(COLLECTION_ALARM);
       await chrome.tabs.remove(collecting.tabId).catch(() => undefined);
+      if (signedOut) {
+        await setStatus("error", "Du bist bei MyFitnessPal nicht mehr angemeldet. Melde dich in diesem Browser unter myfitnesspal.com an und klicke dann „Jetzt abrufen“.");
+        return;
+      }
       if (message.type === "MFP_TOTALS_ERROR") {
         await setStatus("error", "Die Summen in der MyFitnessPal-Seite wurden nicht erkannt.");
         return;
