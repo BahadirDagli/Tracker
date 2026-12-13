@@ -15,11 +15,14 @@ export type MuscleGroup = "chest" | "back" | "legs" | "shoulders" | "arms" | "co
 export type ExerciseKind = "weight" | "bodyweight";
 export type SetType = "normal" | "warmup";
 
+export type MovementPattern = "push" | "pull" | "legs" | "core";
+
 export type GymExercise = {
   id: string;
   name: string;
   muscleGroup: MuscleGroup;
   kind: ExerciseKind;
+  pattern: MovementPattern;
   custom: boolean;
   archived: boolean;
 };
@@ -27,11 +30,64 @@ export type GymExercise = {
 /** Weight and reps are kept as typed text, so "62," stays editable. */
 export type GymSet = { id: string; weight: string; reps: string; done: boolean; type: SetType };
 
-export type WorkoutExercise = { id: string; exerciseId: string; note: string; sets: GymSet[] };
+export type WorkoutExercise = {
+  id: string;
+  exerciseId: string;
+  note: string;
+  /** Rep target from the routine, e.g. "8-12" (shown as a hint). */
+  targetReps: string;
+  sets: GymSet[];
+};
+
+export type RoutineExercise = { exerciseId: string; sets: number; reps: string };
+
+/** A saved workout plan (Hevy: routine, Strong: template). */
+export type GymRoutine = {
+  id: string;
+  name: string;
+  category: WorkoutCategory | null;
+  exercises: RoutineExercise[];
+  sortOrder: number;
+  updatedAt: string;
+};
+
+export type WorkoutCategory = "push" | "pull" | "legs" | "upper" | "lower" | "full" | "accessory" | "other";
+
+export const workoutCategories: { id: WorkoutCategory; label: string; color: string; hint: string }[] = [
+  { id: "push", label: "Push", color: "#f47230", hint: "Brust, Schultern, Trizeps" },
+  { id: "pull", label: "Pull", color: "#257de0", hint: "Rücken, Bizeps" },
+  { id: "legs", label: "Legs", color: "#2f9e6e", hint: "Beine, Po, Waden" },
+  { id: "upper", label: "Oberkörper", color: "#8b5cf6", hint: "Push und Pull" },
+  { id: "lower", label: "Unterkörper", color: "#0e9f9c", hint: "Beine und unterer Rücken" },
+  { id: "full", label: "Ganzkörper", color: "#d99a00", hint: "Alles in einer Einheit" },
+  { id: "accessory", label: "Accessory", color: "#d6457a", hint: "Arme, Bauch, Schwachstellen" },
+  { id: "other", label: "Sonstiges", color: "#8a938c", hint: "" },
+];
+
+const categoryIds = new Set<string>(workoutCategories.map((category) => category.id));
+
+export function isWorkoutCategory(value: unknown): value is WorkoutCategory {
+  return typeof value === "string" && categoryIds.has(value);
+}
+
+export function categoryInfo(category: WorkoutCategory | null | undefined) {
+  return workoutCategories.find((entry) => entry.id === category) ?? null;
+}
+
+/** Common splits, as in Liftoff and Hevy. */
+export const splitPresets: { id: string; label: string; split: WorkoutCategory[] }[] = [
+  { id: "ppl", label: "Push / Pull / Legs", split: ["push", "pull", "legs"] },
+  { id: "ppla", label: "Push / Pull / Legs / Accessory", split: ["push", "pull", "legs", "accessory"] },
+  { id: "ul", label: "Oberkörper / Unterkörper", split: ["upper", "lower"] },
+  { id: "full", label: "Ganzkörper", split: ["full"] },
+  { id: "ppl-ul", label: "PPL + Ober / Unter", split: ["push", "pull", "legs", "upper", "lower"] },
+];
 
 export type GymWorkout = {
   id: string;
   name: string;
+  /** Push, Pull, Legs … null = not set (the app then shows a suggestion). */
+  category: WorkoutCategory | null;
   dateKey: string;
   startedAt: string;
   /** null while the workout is still running. */
@@ -59,7 +115,7 @@ export const WORKOUT_NAME_MAX = 60;
 /* Built-in exercise library                                           */
 /* ------------------------------------------------------------------ */
 
-const library: [string, string, MuscleGroup, ExerciseKind?][] = [
+const library: [string, string, MuscleGroup, ExerciseKind?, MovementPattern?][] = [
   ["bench-press", "Bankdrücken (Langhantel)", "chest"],
   ["incline-bench-press", "Schrägbankdrücken (Langhantel)", "chest"],
   ["db-bench-press", "Bankdrücken (Kurzhantel)", "chest"],
@@ -72,12 +128,15 @@ const library: [string, string, MuscleGroup, ExerciseKind?][] = [
   ["deadlift", "Kreuzheben", "back"],
   ["pull-up", "Klimmzüge", "back", "bodyweight"],
   ["chin-up", "Klimmzüge (Untergriff)", "back", "bodyweight"],
+  ["assisted-pull-up", "Klimmzüge (unterstützt)", "back"],
+  ["straight-arm-pulldown", "Überzüge am Kabel", "back"],
+  ["reverse-fly-cable", "Reverse Flys am Kabel", "shoulders", "weight", "pull"],
   ["lat-pulldown", "Latzug", "back"],
   ["barbell-row", "Rudern (Langhantel)", "back"],
   ["db-row", "Rudern einarmig (Kurzhantel)", "back"],
   ["seated-cable-row", "Rudern am Kabel (sitzend)", "back"],
   ["t-bar-row", "T-Bar-Rudern", "back"],
-  ["back-extension", "Hyperextensions", "back"],
+  ["back-extension", "Hyperextensions", "back", "weight", "legs"],
   ["squat", "Kniebeuge (Langhantel)", "legs"],
   ["front-squat", "Frontkniebeuge", "legs"],
   ["hack-squat", "Hackenschmidt-Kniebeuge", "legs"],
@@ -89,26 +148,43 @@ const library: [string, string, MuscleGroup, ExerciseKind?][] = [
   ["leg-extension", "Beinstrecker", "legs"],
   ["leg-curl", "Beinbeuger", "legs"],
   ["calf-raise", "Wadenheben", "legs"],
+  ["seated-calf-raise", "Wadenheben sitzend", "legs"],
+  ["hip-abduction", "Abduktoren (Maschine)", "legs"],
+  ["hip-adduction", "Adduktoren (Maschine)", "legs"],
+  ["goblet-squat", "Goblet Squat", "legs"],
   ["overhead-press", "Schulterdrücken (Langhantel)", "shoulders"],
   ["db-shoulder-press", "Schulterdrücken (Kurzhantel)", "shoulders"],
   ["lateral-raise", "Seitheben", "shoulders"],
-  ["rear-delt-fly", "Reverse Butterfly", "shoulders"],
-  ["face-pull", "Face Pulls", "shoulders"],
-  ["shrug", "Shrugs", "shoulders"],
-  ["barbell-curl", "Bizepscurls (Langhantel)", "arms"],
-  ["db-curl", "Bizepscurls (Kurzhantel)", "arms"],
-  ["hammer-curl", "Hammercurls", "arms"],
-  ["preacher-curl", "Scottcurls", "arms"],
-  ["triceps-pushdown", "Trizepsdrücken am Kabel", "arms"],
-  ["overhead-triceps", "Trizeps über Kopf (Kabel)", "arms"],
-  ["skull-crusher", "French Press", "arms"],
+  ["rear-delt-fly", "Reverse Butterfly", "shoulders", "weight", "pull"],
+  ["face-pull", "Face Pulls", "shoulders", "weight", "pull"],
+  ["shrug", "Shrugs", "shoulders", "weight", "pull"],
+  ["barbell-curl", "Bizepscurls (Langhantel)", "arms", "weight", "pull"],
+  ["db-curl", "Bizepscurls (Kurzhantel)", "arms", "weight", "pull"],
+  ["hammer-curl", "Hammercurls", "arms", "weight", "pull"],
+  ["preacher-curl", "Scottcurls", "arms", "weight", "pull"],
+  ["triceps-pushdown", "Trizepsdrücken am Kabel", "arms", "weight", "push"],
+  ["overhead-triceps", "Trizeps über Kopf (Kabel)", "arms", "weight", "push"],
+  ["skull-crusher", "French Press", "arms", "weight", "push"],
+  ["cable-curl", "Bizepscurls am Kabel", "arms", "weight", "pull"],
+  ["dips-bench", "Bankdips", "arms", "bodyweight", "push"],
+  ["wrist-curl", "Unterarmcurls", "arms", "weight", "pull"],
   ["cable-crunch", "Crunches am Kabel", "core"],
   ["hanging-leg-raise", "Beinheben hängend", "core", "bodyweight"],
   ["ab-wheel", "Ab Wheel", "core", "bodyweight"],
+  ["crunch", "Crunches", "core", "bodyweight"],
+  ["russian-twist", "Russian Twists", "core"],
 ];
 
-export const builtInExercises: GymExercise[] = library.map(([id, name, muscleGroup, kind = "weight"]) => ({
-  id, name, muscleGroup, kind, custom: false, archived: false,
+/** Movement pattern from the muscle group, for own exercises. */
+export function patternForGroup(group: MuscleGroup): MovementPattern {
+  if (group === "chest" || group === "shoulders") return "push";
+  if (group === "back") return "pull";
+  if (group === "legs") return "legs";
+  return "core";
+}
+
+export const builtInExercises: GymExercise[] = library.map(([id, name, muscleGroup, kind = "weight", pattern]) => ({
+  id, name, muscleGroup, kind, pattern: pattern ?? patternForGroup(muscleGroup), custom: false, archived: false,
 }));
 
 /* ------------------------------------------------------------------ */
@@ -144,6 +220,45 @@ function normalizeSets(value: unknown): GymSet[] {
   });
 }
 
+/** "8", "8-12" or "" */
+export function normalizeRepTarget(value: unknown) {
+  if (typeof value !== "string") return "";
+  const match = /^\s*(\d{1,3})\s*(?:[-–]\s*(\d{1,3}))?\s*$/.exec(value);
+  if (!match) return "";
+  return match[2] && Number(match[2]) > Number(match[1]) ? `${match[1]}-${match[2]}` : match[1];
+}
+
+export function normalizeRoutines(value: unknown): GymRoutine[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  return value.flatMap((entry, index): GymRoutine[] => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const item = entry as Record<string, unknown>;
+    const name = typeof item.name === "string" ? item.name.trim().slice(0, WORKOUT_NAME_MAX) : "";
+    if (typeof item.id !== "string" || !item.id || seen.has(item.id) || !name) return [];
+    seen.add(item.id);
+    const exercises = Array.isArray(item.exercises) ? item.exercises.slice(0, 40).flatMap((raw): RoutineExercise[] => {
+      if (typeof raw !== "object" || raw === null) return [];
+      const exercise = raw as Record<string, unknown>;
+      if (typeof exercise.exerciseId !== "string" || !exercise.exerciseId || exercise.exerciseId.length > 64) return [];
+      const sets = Number(exercise.sets);
+      return [{ exerciseId: exercise.exerciseId, sets: Number.isInteger(sets) && sets >= 1 && sets <= 20 ? sets : 3, reps: normalizeRepTarget(exercise.reps) }];
+    }) : [];
+    return [{
+      id: item.id,
+      name,
+      category: isWorkoutCategory(item.category) ? item.category : null,
+      exercises,
+      sortOrder: Number.isFinite(Number(item.sortOrder)) ? Number(item.sortOrder) : index,
+      updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : "",
+    }];
+  }).sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+export function normalizeSplit(value: unknown): WorkoutCategory[] {
+  return Array.isArray(value) ? value.filter(isWorkoutCategory).slice(0, 14) : [];
+}
+
 function normalizeWorkoutExercises(value: unknown): WorkoutExercise[] {
   if (!Array.isArray(value)) return [];
   return value.slice(0, 40).flatMap((entry): WorkoutExercise[] => {
@@ -154,6 +269,7 @@ function normalizeWorkoutExercises(value: unknown): WorkoutExercise[] {
       id: typeof item.id === "string" && item.id ? item.id.slice(0, 64) : crypto.randomUUID(),
       exerciseId: item.exerciseId,
       note: typeof item.note === "string" ? item.note.slice(0, 200) : "",
+      targetReps: normalizeRepTarget(item.targetReps),
       sets: normalizeSets(item.sets),
     }];
   });
@@ -171,6 +287,7 @@ export function normalizeWorkouts(value: unknown): GymWorkout[] {
     return [{
       id: item.id,
       name,
+      category: isWorkoutCategory(item.category) ? item.category : null,
       dateKey: item.dateKey,
       startedAt: item.startedAt,
       finishedAt: typeof item.finishedAt === "string" ? item.finishedAt : null,
@@ -190,11 +307,13 @@ export function normalizeCustomExercises(value: unknown): GymExercise[] {
     const name = typeof item.name === "string" ? item.name.trim().slice(0, EXERCISE_NAME_MAX) : "";
     if (typeof item.id !== "string" || !item.id || item.id.length > 64 || !name || seen.has(item.id)) return [];
     seen.add(item.id);
+    const muscleGroup = typeof item.muscleGroup === "string" && muscleGroupIds.has(item.muscleGroup) ? item.muscleGroup as MuscleGroup : "other";
     return [{
       id: item.id,
       name,
-      muscleGroup: typeof item.muscleGroup === "string" && muscleGroupIds.has(item.muscleGroup) ? item.muscleGroup as MuscleGroup : "other",
+      muscleGroup,
       kind: item.kind === "bodyweight" ? "bodyweight" : "weight",
+      pattern: patternForGroup(muscleGroup),
       custom: true,
       archived: item.archived === true,
     }];
@@ -212,11 +331,18 @@ function compareWorkouts(first: GymWorkout, second: GymWorkout) {
 
 const WORKOUTS_KEY = "daymark-gym-workouts";
 const EXERCISES_KEY = "daymark-gym-exercises";
+const ROUTINES_KEY = "daymark-gym-routines";
+const SPLIT_KEY = "daymark-gym-split";
 const GYM_USER_KEY = "daymark-gym-user";
 
 let workoutMemory: GymWorkout[] = [];
 let exerciseMemory: GymExercise[] = [];
+let routineMemory: GymRoutine[] = [];
+let splitMemory: WorkoutCategory[] = [];
+/** Migration 005 (workouts, exercises) is in the database. */
 let gymCloudReady = false;
+/** Migration 006 (categories, routines, split) is in the database. */
+let gymV6Ready = false;
 /** True once the gym tables were checked for the signed-in user. */
 let gymCloudChecked = false;
 
@@ -239,6 +365,16 @@ export function getCustomExercises() {
   return exerciseMemory;
 }
 
+export function getStoredRoutines() {
+  routineMemory = readJson(ROUTINES_KEY, normalizeRoutines, routineMemory);
+  return routineMemory;
+}
+
+export function getStoredSplit() {
+  splitMemory = readJson(SPLIT_KEY, normalizeSplit, splitMemory);
+  return splitMemory;
+}
+
 function writeWorkouts(workouts: GymWorkout[]) {
   workoutMemory = normalizeWorkouts(workouts);
   writeStorage(WORKOUTS_KEY, JSON.stringify(workoutMemory));
@@ -249,31 +385,50 @@ function writeCustomExercises(exercises: GymExercise[]) {
   writeStorage(EXERCISES_KEY, JSON.stringify(exerciseMemory));
 }
 
+function writeRoutines(routines: GymRoutine[]) {
+  routineMemory = normalizeRoutines(routines);
+  writeStorage(ROUTINES_KEY, JSON.stringify(routineMemory));
+}
+
+function writeSplit(split: WorkoutCategory[]) {
+  splitMemory = normalizeSplit(split);
+  writeStorage(SPLIT_KEY, JSON.stringify(splitMemory));
+}
+
 export function clearGymLocal() {
   workoutMemory = [];
   exerciseMemory = [];
+  routineMemory = [];
+  splitMemory = [];
   gymCloudReady = false;
+  gymV6Ready = false;
   gymCloudChecked = false;
-  removeStorage(WORKOUTS_KEY);
-  removeStorage(EXERCISES_KEY);
-  removeStorage(GYM_USER_KEY);
+  [WORKOUTS_KEY, EXERCISES_KEY, ROUTINES_KEY, SPLIT_KEY, GYM_USER_KEY].forEach(removeStorage);
   notifyChange();
 }
 
 export type GymSnapshot = {
   workouts: GymWorkout[];
   customExercises: GymExercise[];
+  routines: GymRoutine[];
+  split: WorkoutCategory[];
   cloudReady: boolean;
+  v6Ready: boolean;
   cloudChecked: boolean;
 };
 
-export const emptyGymSnapshot = JSON.stringify({ workouts: [], customExercises: [], cloudReady: false, cloudChecked: false } satisfies GymSnapshot);
+export const emptyGymSnapshot = JSON.stringify({
+  workouts: [], customExercises: [], routines: [], split: [], cloudReady: false, v6Ready: false, cloudChecked: false,
+} satisfies GymSnapshot);
 
 export function getGymSnapshot() {
   return JSON.stringify({
     workouts: getStoredWorkouts(),
     customExercises: getCustomExercises(),
+    routines: getStoredRoutines(),
+    split: getStoredSplit(),
     cloudReady: gymCloudReady,
+    v6Ready: gymV6Ready,
     cloudChecked: gymCloudChecked,
   } satisfies GymSnapshot);
 }
@@ -285,6 +440,7 @@ export function getGymSnapshot() {
 type CloudWorkoutRow = {
   id: string;
   name: string;
+  category?: string | null;
   workout_date: string;
   started_at: string;
   finished_at: string | null;
@@ -296,15 +452,23 @@ type CloudWorkoutRow = {
 
 type CloudExerciseRow = { id: string; name: string; muscle_group: string; kind: string; archived: boolean };
 
+type CloudRoutineRow = { id: string; name: string; category: string | null; exercises: unknown; sort_order: number; updated_at: string; deleted_at: string | null };
+
 const pendingWorkouts = createPendingSet("daymark-pending-gym-workouts");
 const pendingWorkoutDeletes = createPendingSet("daymark-pending-gym-deletes");
 const pendingExercises = createPendingSet("daymark-pending-gym-exercises");
+const pendingRoutines = createPendingSet("daymark-pending-gym-routines");
+const pendingRoutineDeletes = createPendingSet("daymark-pending-gym-routine-deletes");
+/** Contains "split" while a split change has not reached the cloud. */
+const pendingSettings = createPendingSet("daymark-pending-gym-settings");
 
 function toCloudWorkout(userId: string, workout: GymWorkout) {
   return {
     id: workout.id,
     user_id: userId,
     name: workout.name,
+    // The column only exists after migration 006.
+    ...(gymV6Ready ? { category: workout.category } : {}),
     workout_date: workout.dateKey,
     started_at: workout.startedAt,
     finished_at: workout.finishedAt,
@@ -318,10 +482,12 @@ function toCloudWorkout(userId: string, workout: GymWorkout) {
   };
 }
 
-function fromCloudWorkout(row: CloudWorkoutRow) {
+function fromCloudWorkout(row: CloudWorkoutRow, local?: GymWorkout) {
   return normalizeWorkouts([{
     id: row.id,
     name: row.name,
+    // Before migration 006 the category only lives on this device.
+    category: gymV6Ready ? row.category : local?.category ?? null,
     dateKey: row.workout_date,
     startedAt: row.started_at,
     finishedAt: row.finished_at,
@@ -343,31 +509,50 @@ function toCloudExercise(userId: string, exercise: GymExercise) {
   };
 }
 
+function toCloudRoutine(userId: string, routine: GymRoutine) {
+  return {
+    id: routine.id,
+    user_id: userId,
+    name: routine.name,
+    category: routine.category,
+    exercises: routine.exercises,
+    sort_order: routine.sortOrder,
+    updated_at: routine.updatedAt || new Date().toISOString(),
+    deleted_at: null,
+  };
+}
+
 /**
- * Loads workouts and custom exercises for the signed-in user and uploads local
- * changes that have not reached the cloud yet. Without migration 005 the gym
- * log stays on this device.
+ * Loads workouts, custom exercises, routines and the split for the signed-in
+ * user and uploads local changes that have not reached the cloud yet. Without
+ * migration 005 the gym log stays on this device; without 006 categories,
+ * routines and the split do.
  */
 export async function loadGymCloud(userId: string, signal: AbortSignal) {
   if (!supabase) return;
   const loadStarted = new Date().toISOString();
-  const localBelongsToUser = (() => {
-    const owner = readStorage(GYM_USER_KEY);
-    return !owner || owner === userId;
-  })();
+  const owner = readStorage(GYM_USER_KEY);
+  const localBelongsToUser = !owner || owner === userId;
   const localWorkouts = localBelongsToUser ? getStoredWorkouts() : [];
   const localExercises = localBelongsToUser ? getCustomExercises() : [];
+  const localRoutines = localBelongsToUser ? getStoredRoutines() : [];
+  const localSplit = localBelongsToUser ? getStoredSplit() : [];
 
   const exerciseResult = await supabase.from("gym_exercises").select("id, name, muscle_group, kind, archived").abortSignal(signal);
   if (exerciseResult.error) {
     if (!isMissingSchema(exerciseResult.error)) throw exerciseResult.error;
     gymCloudReady = false;
+    gymV6Ready = false;
     gymCloudChecked = true;
-    if (!localBelongsToUser) { writeWorkouts([]); writeCustomExercises([]); }
+    if (!localBelongsToUser) { writeWorkouts([]); writeCustomExercises([]); writeRoutines([]); writeSplit([]); }
     writeStorage(GYM_USER_KEY, userId);
     notifyChange();
     return;
   }
+
+  const routineProbe = await supabase.from("gym_routines").select("id").limit(1).abortSignal(signal);
+  if (routineProbe.error && !isMissingSchema(routineProbe.error)) throw routineProbe.error;
+  gymV6Ready = !routineProbe.error;
 
   // Custom exercises: remote wins unless local edits are still pending.
   const remoteExercises = normalizeCustomExercises(((exerciseResult.data ?? []) as CloudExerciseRow[]).map((row) => ({
@@ -393,23 +578,31 @@ export async function loadGymCloud(userId: string, signal: AbortSignal) {
     deletes.forEach((id) => pendingWorkoutDeletes.remove(userId, id));
   }
 
+  const columns = ["id", "name", ...(gymV6Ready ? ["category"] : []), "workout_date", "started_at", "finished_at", "note", "exercises", "updated_at", "deleted_at"];
   const { data, error } = await supabase.from("gym_workouts")
-    .select("id, name, workout_date, started_at, finished_at, note, exercises, updated_at, deleted_at")
+    .select(columns.join(", "))
     .order("workout_date", { ascending: true })
     .abortSignal(signal);
   if (error) throw error;
 
-  const rows = (data ?? []) as CloudWorkoutRow[];
+  const rows = (data ?? []) as unknown as CloudWorkoutRow[];
+  const localById = new Map(localWorkouts.map((workout) => [workout.id, workout]));
   const remoteIds = new Set(rows.map((row) => row.id));
   const deletedIds = new Set([...rows.filter((row) => row.deleted_at).map((row) => row.id), ...deletes]);
   const pending = localBelongsToUser ? pendingWorkouts.get(userId) : new Set<string>();
   const merged = new Map<string, GymWorkout>();
   for (const row of rows) {
     if (row.deleted_at) continue;
-    const workout = fromCloudWorkout(row);
+    const workout = fromCloudWorkout(row, localById.get(row.id));
     if (workout) merged.set(workout.id, workout);
   }
-  const workoutsToUpload = localWorkouts.filter((workout) => !deletedIds.has(workout.id) && (pending.has(workout.id) || !remoteIds.has(workout.id)));
+  // Workouts that only exist here, or have local changes, and (once) workouts whose
+  // category was set on this device before migration 006.
+  const workoutsToUpload = localWorkouts.filter((workout) => !deletedIds.has(workout.id) && (
+    pending.has(workout.id)
+    || !remoteIds.has(workout.id)
+    || (gymV6Ready && workout.category !== null && rows.some((row) => row.id === workout.id && !row.category && !row.deleted_at))
+  ));
   workoutsToUpload.forEach((workout) => merged.set(workout.id, workout));
   if (workoutsToUpload.length) {
     const { error: uploadError } = await supabase.from("gym_workouts")
@@ -419,7 +612,14 @@ export async function loadGymCloud(userId: string, signal: AbortSignal) {
     workoutsToUpload.forEach((workout) => pendingWorkouts.remove(userId, workout.id));
   }
 
-  // Workouts edited while this load was running keep their local version and upload on the next save or load.
+  let mergedRoutines = localRoutines;
+  let mergedSplit = localSplit;
+  if (gymV6Ready) {
+    mergedRoutines = await loadRoutines(userId, signal, localBelongsToUser, localRoutines);
+    mergedSplit = await loadSplit(userId, signal, localBelongsToUser, localSplit);
+  }
+
+  // Data edited while this load was running keeps its local version and uploads on the next save or load.
   for (const workout of getStoredWorkouts()) {
     if (workout.updatedAt > loadStarted) {
       merged.set(workout.id, workout);
@@ -431,8 +631,55 @@ export async function loadGymCloud(userId: string, signal: AbortSignal) {
   gymCloudChecked = true;
   writeWorkouts([...merged.values()]);
   writeCustomExercises([...mergedExercises.values()]);
+  writeRoutines(mergedRoutines);
+  writeSplit(mergedSplit);
   writeStorage(GYM_USER_KEY, userId);
   notifyChange();
+}
+
+async function loadRoutines(userId: string, signal: AbortSignal, includeLocal: boolean, localRoutines: GymRoutine[]) {
+  if (!supabase) return localRoutines;
+  const deletes = includeLocal ? pendingRoutineDeletes.get(userId) : new Set<string>();
+  if (deletes.size) {
+    const { error } = await supabase.from("gym_routines")
+      .update({ deleted_at: new Date().toISOString() }).eq("user_id", userId).in("id", [...deletes]).abortSignal(signal);
+    if (error) throw error;
+    deletes.forEach((id) => pendingRoutineDeletes.remove(userId, id));
+  }
+  const { data, error } = await supabase.from("gym_routines")
+    .select("id, name, category, exercises, sort_order, updated_at, deleted_at").abortSignal(signal);
+  if (error) throw error;
+  const rows = (data ?? []) as CloudRoutineRow[];
+  const remoteIds = new Set(rows.map((row) => row.id));
+  const deletedIds = new Set([...rows.filter((row) => row.deleted_at).map((row) => row.id), ...deletes]);
+  const pending = includeLocal ? pendingRoutines.get(userId) : new Set<string>();
+  const merged = new Map(normalizeRoutines(rows.filter((row) => !row.deleted_at).map((row) => ({
+    id: row.id, name: row.name, category: row.category, exercises: row.exercises, sortOrder: row.sort_order, updatedAt: row.updated_at,
+  }))).map((routine) => [routine.id, routine]));
+  const toUpload = localRoutines.filter((routine) => !deletedIds.has(routine.id) && (pending.has(routine.id) || !remoteIds.has(routine.id)));
+  toUpload.forEach((routine) => merged.set(routine.id, routine));
+  if (toUpload.length) {
+    const { error: uploadError } = await supabase.from("gym_routines")
+      .upsert(toUpload.map((routine) => toCloudRoutine(userId, routine)), { onConflict: "id" }).abortSignal(signal);
+    if (uploadError) throw uploadError;
+    toUpload.forEach((routine) => pendingRoutines.remove(userId, routine.id));
+  }
+  return [...merged.values()];
+}
+
+async function loadSplit(userId: string, signal: AbortSignal, includeLocal: boolean, localSplit: WorkoutCategory[]) {
+  if (!supabase) return localSplit;
+  const pending = includeLocal && pendingSettings.get(userId).has("split");
+  const { data, error } = await supabase.from("gym_settings").select("split").eq("user_id", userId).abortSignal(signal).maybeSingle();
+  if (error) throw error;
+  const remote = data ? normalizeSplit((data as { split: unknown }).split) : null;
+  if (remote && !pending) return remote;
+  if (!localSplit.length && !pending) return remote ?? [];
+  const { error: uploadError } = await supabase.from("gym_settings")
+    .upsert({ user_id: userId, split: localSplit, updated_at: new Date().toISOString() }, { onConflict: "user_id" }).abortSignal(signal);
+  if (uploadError) throw uploadError;
+  pendingSettings.remove(userId, "split");
+  return localSplit;
 }
 
 const workoutVersions: Record<string, number> = {};
@@ -481,8 +728,9 @@ export function saveWorkout(workout: GymWorkout, options: { immediate?: boolean 
   notifyChange();
 
   const userId = getActiveCloudUserId();
-  if (!supabase || !userId || !gymCloudReady) return Promise.resolve();
+  if (!supabase || !userId) return Promise.resolve();
   pendingWorkouts.add(userId, workout.id);
+  if (!gymCloudReady) return Promise.resolve();
   if (options.immediate) {
     // An immediate write already contains the latest values of a debounced one.
     const existing = workoutTimers.get(workout.id);
@@ -534,6 +782,117 @@ export function saveCustomExercises(exercises: GymExercise[]): Promise<void> {
   });
 }
 
+export function saveRoutine(routine: GymRoutine): Promise<void> {
+  const updated = { ...routine, updatedAt: new Date().toISOString() };
+  writeRoutines([...getStoredRoutines().filter((entry) => entry.id !== routine.id), updated]);
+  notifyChange();
+  const userId = getActiveCloudUserId();
+  if (userId) pendingRoutines.add(userId, routine.id);
+  if (!gymV6Ready) return Promise.resolve();
+  return enqueueCloudWrite({}, async (client, writerId) => {
+    const current = getStoredRoutines().find((entry) => entry.id === routine.id);
+    if (!current) return;
+    const { error } = await client.from("gym_routines").upsert(toCloudRoutine(writerId, current), { onConflict: "id" });
+    if (error) throw error;
+    pendingRoutines.remove(writerId, routine.id);
+  });
+}
+
+export function deleteRoutine(id: string): Promise<void> {
+  writeRoutines(getStoredRoutines().filter((entry) => entry.id !== id));
+  notifyChange();
+  if (!gymV6Ready) return Promise.resolve();
+  return enqueueCloudWrite({
+    before: (userId) => { pendingRoutineDeletes.add(userId, id); pendingRoutines.remove(userId, id); },
+  }, async (client, userId) => {
+    const { error } = await client.from("gym_routines").update({ deleted_at: new Date().toISOString() }).eq("id", id).eq("user_id", userId);
+    if (error) throw error;
+    pendingRoutineDeletes.remove(userId, id);
+  });
+}
+
+export function saveSplit(split: WorkoutCategory[]): Promise<void> {
+  writeSplit(split);
+  notifyChange();
+  const userId = getActiveCloudUserId();
+  if (userId) pendingSettings.add(userId, "split");
+  if (!gymV6Ready) return Promise.resolve();
+  const snapshot = getStoredSplit();
+  return enqueueCloudWrite({}, async (client, writerId) => {
+    const { error } = await client.from("gym_settings").upsert({ user_id: writerId, split: snapshot, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
+    if (error) throw error;
+    pendingSettings.remove(writerId, "split");
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Categories and split                                                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Category suggested from the exercises: mostly push → Push, mostly pull → Pull,
+ * mostly legs → Legs, push + pull → Oberkörper, everything → Ganzkörper,
+ * only arms or core → Accessory.
+ */
+export function inferCategory(exercises: { exerciseId: string; sets: number }[], exerciseMap: Map<string, GymExercise>): WorkoutCategory | null {
+  const counts: Record<MovementPattern, number> = { push: 0, pull: 0, legs: 0, core: 0 };
+  let arms = 0;
+  for (const { exerciseId, sets } of exercises) {
+    const exercise = exerciseMap.get(exerciseId);
+    if (!exercise || sets <= 0) continue;
+    counts[exercise.pattern] += sets;
+    if (exercise.muscleGroup === "arms") arms += sets;
+  }
+  const main = counts.push + counts.pull + counts.legs;
+  const total = main + counts.core;
+  if (!total) return null;
+  // Mostly arms and core: an accessory day.
+  if ((counts.core + arms) / total >= 0.6) return "accessory";
+  const share = (value: number) => value / main;
+  if (share(counts.legs) >= 0.7) return "legs";
+  if (share(counts.push) >= 0.7) return "push";
+  if (share(counts.pull) >= 0.7) return "pull";
+  if (share(counts.legs) <= 0.15) return "upper";
+  if (share(counts.push) + share(counts.pull) <= 0.3) return "lower";
+  return "full";
+}
+
+export function workoutPlanOf(workout: GymWorkout) {
+  return workout.exercises.map((exercise) => ({ exerciseId: exercise.exerciseId, sets: Math.max(1, filledSets(exercise.sets).length || exercise.sets.length) }));
+}
+
+const nameHints: [RegExp, WorkoutCategory][] = [
+  [/\bpush\b|drück/i, "push"],
+  [/\bpull\b|zieh/i, "pull"],
+  [/\blegs?\b|\bbeine?\b|leg ?day/i, "legs"],
+  [/\bupper\b|oberkörper/i, "upper"],
+  [/\blower\b|unterkörper/i, "lower"],
+  [/full ?body|ganzkörper/i, "full"],
+  [/accessor|\barme?\b|\barms?\b|bauch|\babs?\b|core/i, "accessory"],
+];
+
+/** Category from a workout name like "Push A" or "Beine". */
+export function categoryFromName(name: string): WorkoutCategory | null {
+  return nameHints.find(([pattern]) => pattern.test(name))?.[1] ?? null;
+}
+
+/** The workout's own category, or the one its name or exercises suggest. */
+export function effectiveCategory(workout: GymWorkout, exerciseMap: Map<string, GymExercise>) {
+  return workout.category ?? categoryFromName(workout.name) ?? inferCategory(workoutPlanOf(workout), exerciseMap);
+}
+
+/** Next category in the split after the latest finished workout. */
+export function nextInSplit(split: WorkoutCategory[], workouts: GymWorkout[], exerciseMap: Map<string, GymExercise>): WorkoutCategory | null {
+  if (!split.length) return null;
+  const finished = workouts.filter((workout) => workout.finishedAt).sort(compareWorkouts).reverse();
+  for (const workout of finished) {
+    const category = effectiveCategory(workout, exerciseMap);
+    const index = category ? split.indexOf(category) : -1;
+    if (index >= 0) return split[(index + 1) % split.length];
+  }
+  return split[0];
+}
+
 /* ------------------------------------------------------------------ */
 /* Building workouts                                                   */
 /* ------------------------------------------------------------------ */
@@ -542,33 +901,64 @@ export function newSet(previous?: GymSet): GymSet {
   return { id: crypto.randomUUID(), weight: previous?.weight ?? "", reps: "", done: false, type: "normal" };
 }
 
-export function newWorkout(dateKey: string, name = "Training", exercises: WorkoutExercise[] = []): GymWorkout {
+export function newWorkout(dateKey: string, name = "Training", category: WorkoutCategory | null = null): GymWorkout {
   const now = new Date().toISOString();
-  return { id: crypto.randomUUID(), name, dateKey, startedAt: now, finishedAt: null, note: "", exercises, updatedAt: now };
+  return { id: crypto.randomUUID(), name, category, dateKey, startedAt: now, finishedAt: null, note: "", exercises: [], updatedAt: now };
 }
 
 /** A new exercise block with as many empty sets as last time (at least one). */
-export function newWorkoutExercise(exerciseId: string, workouts: GymWorkout[], before?: GymWorkout): WorkoutExercise {
+export function newWorkoutExercise(exerciseId: string, workouts: GymWorkout[], before?: GymWorkout, plan?: { sets: number; reps: string }): WorkoutExercise {
   const previous = previousPerformance(workouts, exerciseId, before);
-  const count = Math.max(1, Math.min(10, previous?.sets.length ?? 3));
+  const count = Math.max(1, Math.min(20, plan?.sets ?? previous?.sets.length ?? 3));
   return {
     id: crypto.randomUUID(),
     exerciseId,
     note: "",
-    sets: Array.from({ length: count }, (_, index) => ({ ...newSet(), type: previous?.sets[index]?.type ?? "normal" })),
+    targetReps: plan?.reps ?? "",
+    sets: Array.from({ length: count }, (_, index) => ({ ...newSet(), type: plan ? "normal" : previous?.sets[index]?.type ?? "normal" })),
   };
 }
 
 /** Same exercises and number of sets as `template`, with empty values. */
-export function repeatWorkout(template: GymWorkout, dateKey: string, workouts: GymWorkout[]) {
-  const draft = newWorkout(dateKey, template.name);
+export function repeatWorkout(template: GymWorkout, dateKey: string, workouts: GymWorkout[], exerciseMap: Map<string, GymExercise>) {
+  const draft = newWorkout(dateKey, template.name, effectiveCategory(template, exerciseMap));
   draft.exercises = template.exercises.map((exercise) => {
     const block = newWorkoutExercise(exercise.exerciseId, workouts, draft);
     const count = Math.max(1, exercise.sets.length);
+    block.targetReps = exercise.targetReps;
     block.sets = Array.from({ length: count }, (_, index) => ({ ...newSet(), type: exercise.sets[index]?.type ?? "normal" }));
     return block;
   });
   return draft;
+}
+
+/** A workout started from a routine: its category, exercises, set counts and rep targets. */
+export function workoutFromRoutine(routine: GymRoutine, dateKey: string, workouts: GymWorkout[]) {
+  const draft = newWorkout(dateKey, routine.name, routine.category);
+  draft.exercises = routine.exercises.map((exercise) => newWorkoutExercise(exercise.exerciseId, workouts, draft, exercise));
+  return draft;
+}
+
+/** A routine from a finished workout: exercises with their number of work sets and the rep range done. */
+export function routineFromWorkout(workout: GymWorkout, category: WorkoutCategory | null, sortOrder: number): GymRoutine {
+  return {
+    id: crypto.randomUUID(),
+    name: workout.name,
+    category,
+    sortOrder,
+    updatedAt: "",
+    exercises: workout.exercises.map((exercise) => {
+      const sets = filledSets(exercise.sets).filter((set) => set.type === "normal");
+      const reps = sets.map((set) => set.reps);
+      const low = reps.length ? Math.min(...reps) : 0;
+      const high = reps.length ? Math.max(...reps) : 0;
+      return {
+        exerciseId: exercise.exerciseId,
+        sets: Math.max(1, sets.length || exercise.sets.length),
+        reps: exercise.targetReps || (low ? (high > low ? `${low}-${high}` : String(low)) : ""),
+      };
+    }),
+  };
 }
 
 /* ------------------------------------------------------------------ */

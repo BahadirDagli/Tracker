@@ -4,7 +4,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { Plus, Search } from "lucide-react";
 import { Sheet } from "@/components/ui/card";
 import { formatters, parseDateKey } from "@/lib/dates";
-import { EXERCISE_NAME_MAX, muscleGroups, type ExerciseKind, type GymExercise, type GymWorkout, type MuscleGroup } from "@/lib/gym";
+import { EXERCISE_NAME_MAX, muscleGroups, patternForGroup, type ExerciseKind, type GymExercise, type GymWorkout, type MuscleGroup } from "@/lib/gym";
 import { cn } from "@/lib/utils";
 
 /** Bottom sheet to pick an exercise or create an own one. */
@@ -60,7 +60,7 @@ export function ExercisePicker({
     event.preventDefault();
     const trimmed = name.trim().slice(0, EXERCISE_NAME_MAX);
     if (!trimmed) return;
-    onCreate({ id: `custom-${crypto.randomUUID()}`, name: trimmed, muscleGroup: newGroup, kind, custom: true, archived: false });
+    onCreate({ id: `custom-${crypto.randomUUID()}`, name: trimmed, muscleGroup: newGroup, kind, pattern: patternForGroup(newGroup), custom: true, archived: false });
     setName("");
     setCreating(false);
     setQuery("");
