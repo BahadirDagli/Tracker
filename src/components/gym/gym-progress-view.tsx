@@ -1,12 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowDownRight, ArrowUpRight, CalendarRange, Dumbbell, Medal, TrendingUp } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, CalendarRange, Dumbbell, Layers, Medal, PieChart, TrendingUp } from "lucide-react";
 import { GymNote } from "@/components/gym/gym-view";
-import { MetricChart, type ChartPoint } from "@/components/charts/metric-chart";
+import { CategoryBadge } from "@/components/gym/routines";
+import { MetricChart, StackedBarChart, type ChartPoint, type StackPoint } from "@/components/charts/metric-chart";
 import { Card, CardHeader, SegmentedControl, StatTile } from "@/components/ui/card";
 import { formatNumber, formatters, getDateKey, getIsoWeekStart, getIsoWeekValue, parseDateKey } from "@/lib/dates";
-import { exerciseRecords, exerciseSessions, muscleGroups, workoutSetCount, workoutVolume, type ExerciseSession, type GymExercise, type GymWorkout } from "@/lib/gym";
+import { effectiveCategory, exerciseRecords, exerciseSessions, filledSets, muscleGroups, workoutCategories, workoutSetCount, workoutVolume, type ExerciseSession, type GymExercise, type GymWorkout, type WorkoutCategory } from "@/lib/gym";
 import { cn } from "@/lib/utils";
 
 type Metric = "oneRepMax" | "maxWeight" | "volume" | "reps";
@@ -39,28 +40,35 @@ export function GymProgressView({
   workouts,
   exercises,
   todayKey,
-  showMigrationNote,
+  migrationNote,
   onOpenGym,
 }: {
   workouts: GymWorkout[];
   exercises: GymExercise[];
   todayKey: string;
-  showMigrationNote: boolean;
+  migrationNote: "005" | "006" | null;
   onOpenGym: () => void;
 }) {
-  const finished = useMemo(() => workouts.filter((workout) => workout.finishedAt), [workouts]);
+  const [filter, setFilter] = useState<WorkoutCategory | "all">("all");
   const exerciseMap = useMemo(() => new Map(exercises.map((exercise) => [exercise.id, exercise])), [exercises]);
+  const allFinished = useMemo(() => workouts
+    .filter((workout) => workout.finishedAt)
+    .map((workout) => ({ workout, category: effectiveCategory(workout, exerciseMap) })), [workouts, exerciseMap]);
+  const presentCategories = workoutCategories.filter((category) => allFinished.some((entry) => entry.category === category.id));
+  const activeFilter = filter !== "all" && presentCategories.some((category) => category.id === filter) ? filter : "all";
+  const finished = useMemo(() => allFinished.filter((entry) => activeFilter === "all" || entry.category === activeFilter).map((entry) => entry.workout), [allFinished, activeFilter]);
+  const finishedAll = useMemo(() => allFinished.map((entry) => entry.workout), [allFinished]);
 
   // Exercises that have data, most recently trained first.
   const trained = useMemo(() => {
     const result = new Map<string, { sessions: ExerciseSession[]; last: string }>();
     const ids = new Set(finished.flatMap((workout) => workout.exercises.map((block) => block.exerciseId)));
     for (const id of ids) {
-      const sessions = exerciseSessions(finished, id);
+      const sessions = exerciseSessions(finishedAll, id);
       if (sessions.length) result.set(id, { sessions, last: sessions.at(-1)!.dateKey });
     }
     return [...result.entries()].sort(([, a], [, b]) => b.last.localeCompare(a.last) || b.sessions.length - a.sessions.length);
-  }, [finished]);
+  }, [finished, finishedAll]);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [metric, setMetric] = useState<Metric>("oneRepMax");
@@ -83,6 +91,43 @@ export function GymProgressView({
         : inWeek.reduce((sum, workout) => sum + workoutVolume(workout), 0) / 1000;
     return { key: start, label: formatters.dayMonthNumeric.format(parseDateKey(start)), tooltipLabel: `Woche ab ${formatters.dayMonthShort.format(parseDateKey(start))}`, value };
   });
+  const stackSeries = presentCategories.map((category) => ({ label: category.label, color: category.color }));
+  const stackPoints: StackPoint[] = weeks.map((start) => {
+    const end = shiftDays(start, 7);
+    const inWeek = allFinished.filter(({ workout }) => workout.dateKey >= start && workout.dateKey < end);
+    return {
+      key: start,
+      label: formatters.dayMonthNumeric.format(parseDateKey(start)),
+      tooltipLabel: `Woche ab ${formatters.dayMonthShort.format(parseDateKey(start))}`,
+      values: presentCategories.map((category) => {
+        const items = inWeek.filter((entry) => entry.category === category.id).map((entry) => entry.workout);
+        if (!items.length) return null;
+        return weekMetric === "count" ? items.length
+          : weekMetric === "sets" ? items.reduce((sum, workout) => sum + workoutSetCount(workout), 0)
+            : Math.round(items.reduce((sum, workout) => sum + workoutVolume(workout), 0) / 100) / 10;
+      }),
+    };
+  });
+
+  // Split balance over the last 30 days.
+  const since = shiftDays(todayKey, -30);
+  const recentAll = allFinished.filter(({ workout }) => workout.dateKey > since);
+  const distribution = presentCategories.map((category) => {
+    const items = recentAll.filter((entry) => entry.category === category.id).map((entry) => entry.workout);
+    return { category, count: items.length, sets: items.reduce((sum, workout) => sum + workoutSetCount(workout), 0) };
+  }).filter((entry) => entry.count > 0);
+  const maxSets = Math.max(1, ...distribution.map((entry) => entry.sets));
+
+  // Work sets per muscle group in the last 7 days.
+  const weekAgo = shiftDays(todayKey, -7);
+  const muscleSets = muscleGroups.map((group) => ({
+    group,
+    sets: finished.filter((workout) => workout.dateKey > weekAgo).reduce((sum, workout) => sum + workout.exercises
+      .filter((block) => exerciseMap.get(block.exerciseId)?.muscleGroup === group.id)
+      .reduce((blockSum, block) => blockSum + filledSets(block.sets).filter((set) => set.type === "normal").length, 0), 0),
+  })).filter((entry) => entry.sets > 0).sort((a, b) => b.sets - a.sets);
+  const maxMuscle = Math.max(1, ...muscleSets.map((entry) => entry.sets));
+
   const last30 = finished.filter((workout) => workout.dateKey > shiftDays(todayKey, -30));
   const weeksWithTraining = weekPoints.filter((point) => (finished.some((workout) => workout.dateKey >= point.key && workout.dateKey < shiftDays(point.key, 7)))).length;
 
@@ -96,7 +141,26 @@ export function GymProgressView({
         <button type="button" onClick={onOpenGym} className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs font-medium text-forest hover:bg-surface-2"><Dumbbell size={14} />Zum Training</button>
       </div>
 
-      {showMigrationNote && <GymNote />}
+      {migrationNote && <GymNote level={migrationNote} />}
+
+      {presentCategories.length > 1 && (
+        <div role="group" aria-label="Nach Kategorie filtern" className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1">
+          <button type="button" aria-pressed={activeFilter === "all"} onClick={() => setFilter("all")} className={cn("shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium", activeFilter === "all" ? "border-forest bg-sage text-forest" : "border-line bg-surface text-muted hover:text-ink")}>Alle Trainings</button>
+          {presentCategories.map((category) => (
+            <button
+              key={category.id}
+              type="button"
+              aria-pressed={activeFilter === category.id}
+              onClick={() => setFilter(activeFilter === category.id ? "all" : category.id)}
+              className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium", activeFilter === category.id ? "text-white" : "border-line bg-surface text-muted hover:text-ink")}
+              style={activeFilter === category.id ? { background: category.color, borderColor: category.color } : undefined}
+            >
+              {activeFilter !== category.id && <i className="size-1.5 rounded-full" style={{ background: category.color }} />}
+              {category.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile tone="accent" label="Letzte 30 Tage" value={String(last30.length)} unit="Trainings" icon={<Dumbbell size={14} />} />
@@ -110,8 +174,43 @@ export function GymProgressView({
           <CardHeader id="gym-weeks-heading" title="Trainingswochen" icon={<CalendarRange size={16} />} subtitle="Letzte 12 Wochen" className="mb-0" />
           <SegmentedControl label="Wochenwert" value={weekMetric} onChange={setWeekMetric} options={[["count", "Trainings"], ["sets", "Sätze"], ["volume", "Tonnen"]]} />
         </div>
-        <MetricChart points={weekPoints} type="bar" unit={weekMetric === "count" ? "Trainings" : weekMetric === "sets" ? "Sätze" : "t"} digits={weekMetric === "volume" ? 1 : 0} average={null} color="var(--chart-1)" />
+        {activeFilter === "all" && presentCategories.length > 0
+          ? <StackedBarChart points={stackPoints} series={stackSeries} unit={weekMetric === "count" ? "" : weekMetric === "sets" ? "Sätze" : "t"} />
+          : <MetricChart points={weekPoints} type="bar" unit={weekMetric === "count" ? "Trainings" : weekMetric === "sets" ? "Sätze" : "t"} digits={weekMetric === "volume" ? 1 : 0} average={null} color={workoutCategories.find((category) => category.id === activeFilter)?.color ?? "var(--chart-1)"} />}
       </Card>
+
+      {(distribution.length > 0 || muscleSets.length > 0) && (
+        <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-2">
+          {distribution.length > 0 && (
+            <Card aria-labelledby="gym-split-heading">
+              <CardHeader id="gym-split-heading" title="Split-Verteilung" icon={<PieChart size={16} />} subtitle="Letzte 30 Tage, alle Kategorien" />
+              <ul className="grid gap-2.5">
+                {distribution.map(({ category, count, sets }) => (
+                  <li key={category.id} className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-3 text-sm">
+                    <CategoryBadge category={category.id} className="justify-self-start" />
+                    <span className="h-2.5 overflow-hidden rounded-full bg-surface-2"><span className="block h-full rounded-full" style={{ width: `${(sets / maxSets) * 100}%`, background: category.color }} /></span>
+                    <span className="text-right text-xs tabular-nums text-muted">{count}× · {sets} Sätze</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+          {muscleSets.length > 0 && (
+            <Card aria-labelledby="gym-muscle-heading">
+              <CardHeader id="gym-muscle-heading" title="Sätze pro Muskelgruppe" icon={<Layers size={16} />} subtitle={`Letzte 7 Tage${activeFilter === "all" ? "" : `, nur ${workoutCategories.find((category) => category.id === activeFilter)?.label}`} · oft empfohlen: rund 10–20 Sätze pro Woche`} />
+              <ul className="grid gap-2.5">
+                {muscleSets.map(({ group, sets }) => (
+                  <li key={group.id} className="grid grid-cols-[5.5rem_minmax(0,1fr)_2rem] items-center gap-3 text-sm">
+                    <span className="text-ink">{group.label}</span>
+                    <span className="h-2.5 overflow-hidden rounded-full bg-surface-2"><span className="block h-full rounded-full bg-forest" style={{ width: `${(sets / maxMuscle) * 100}%` }} /></span>
+                    <span className="text-right text-xs tabular-nums text-muted">{sets}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+        </div>
+      )}
 
       {trained.length === 0 ? (
         <Card>

@@ -9,5 +9,6 @@ Alle Dateien in `migrations/` im Supabase **SQL Editor** in aufsteigender Reihen
 | `003_sleep_samples.sql` | Apple-Health-Schlafphasen (`sleep_samples`) |
 | `004_custom_habits_mood_calendar.sql` | Eigene Habits (`habits`), Stimmung + Notiz pro Tag, eigene Termine (`calendar_events`) und iCal-Abos (`calendar_feeds`) |
 | `005_gym.sql` | Gym-Trainings mit Übungen und Sätzen (`gym_workouts`) und eigene Übungen (`gym_exercises`) |
+| `006_gym_categories_routines.sql` | Kategorie pro Training (Push, Pull, Legs …), Vorlagen (`gym_routines`) und Trainings-Split (`gym_settings`) |
 
 Neue Änderungen bekommen eine neue Datei mit der nächsten Nummer, statt eine bestehende Datei zu kopieren.

@@ -41,14 +41,19 @@ import { getIsoWeekStart, getIsoWeekValue, getLocalDateKey, parseDateKey } from 
 import {
   builtInExercises,
   clearGymLocal,
+  deleteRoutine,
   deleteWorkout,
   emptyGymSnapshot,
   flushGymSyncs,
   getGymSnapshot,
   loadGymCloud,
   saveCustomExercises,
+  saveRoutine,
+  saveSplit,
   saveWorkout,
   type GymExercise,
+  type GymRoutine,
+  type WorkoutCategory,
   type GymSnapshot,
   type GymWorkout,
 } from "@/lib/gym";
@@ -329,7 +334,7 @@ export default function Home() {
   const gymSnapshot = useSyncExternalStore(subscribeToChanges, getGymSnapshot, () => emptyGymSnapshot);
   const gym = useMemo(() => JSON.parse(gymSnapshot) as GymSnapshot, [gymSnapshot]);
   const gymExercises = useMemo(() => [...builtInExercises, ...gym.customExercises], [gym.customExercises]);
-  const gymNote = Boolean(user) && gym.cloudChecked && !gym.cloudReady;
+  const gymNote = !user || !gym.cloudChecked ? null : !gym.cloudReady ? "005" as const : !gym.v6Ready ? "006" as const : null;
   const activeDayKey = selectedDayKey && todayKey && selectedDayKey <= todayKey ? selectedDayKey : todayKey;
   const calendarSelected = calendarDayKey ?? activeDayKey;
   const monthKey = calendarMonth ?? activeDayKey.slice(0, 7);
@@ -460,6 +465,18 @@ export default function Home() {
 
   function createGymExercise(exercise: GymExercise) {
     watchCloudWrite(saveCustomExercises([...gym.customExercises, exercise]));
+  }
+
+  function saveGymRoutine(routine: GymRoutine) {
+    watchCloudWrite(saveRoutine(routine));
+  }
+
+  function removeGymRoutine(id: string) {
+    watchCloudWrite(deleteRoutine(id));
+  }
+
+  function saveGymSplit(split: WorkoutCategory[]) {
+    watchCloudWrite(saveSplit(split));
   }
 
   function retryCloudSync() {
@@ -619,11 +636,16 @@ export default function Home() {
           <GymView
             workouts={gym.workouts}
             exercises={gymExercises}
+            routines={gym.routines}
+            split={gym.split}
             todayKey={todayKey}
-            showMigrationNote={gymNote}
+            migrationNote={gymNote}
             onSaveWorkout={saveGymWorkout}
             onDeleteWorkout={removeGymWorkout}
             onCreateExercise={createGymExercise}
+            onSaveRoutine={saveGymRoutine}
+            onDeleteRoutine={removeGymRoutine}
+            onSaveSplit={saveGymSplit}
             onOpenProgress={() => changeView("progress")}
           />
         )}
@@ -633,7 +655,7 @@ export default function Home() {
             workouts={gym.workouts}
             exercises={gymExercises}
             todayKey={todayKey}
-            showMigrationNote={gymNote}
+            migrationNote={gymNote}
             onOpenGym={() => changeView("gym")}
           />
         )}

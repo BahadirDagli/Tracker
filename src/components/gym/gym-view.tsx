@@ -1,13 +1,23 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { AlertTriangle, Check, ChevronDown, Copy, Dumbbell, History, Minus, Pencil, Play, Plus, Timer, Trash2, TrendingUp, Trophy, X } from "lucide-react";
+import { AlertTriangle, BookmarkPlus, CalendarDays, Check, ChevronDown, Copy, Dumbbell, History, Minus, Pencil, Play, Plus, Repeat, Target, Timer, Trash2, TrendingUp, Trophy, X } from "lucide-react";
 import { ExercisePicker } from "@/components/gym/exercise-picker";
+import { CategoryBadge, CategoryPicker, RoutineEditor, SplitSheet } from "@/components/gym/routines";
 import { formatClock, useSecondClock } from "@/components/gym/use-clock";
 import { Card, CardHeader, StatTile } from "@/components/ui/card";
-import { formatNumber, formatters, getIsoWeekStart, getIsoWeekValue, parseDateKey } from "@/lib/dates";
+import { formatNumber, formatters, getDateKey, getIsoWeekStart, getIsoWeekValue, parseDateKey } from "@/lib/dates";
 import {
+  categoryFromName,
+  categoryInfo,
+  effectiveCategory,
   estimateOneRepMax,
+  inferCategory,
+  nextInSplit,
+  routineFromWorkout,
+  workoutCategories,
+  workoutFromRoutine,
+  workoutPlanOf,
   exerciseSessions,
   filledSets,
   formatDuration,
@@ -23,9 +33,11 @@ import {
   workoutSetCount,
   workoutVolume,
   type GymExercise,
+  type GymRoutine,
   type GymSet,
   type GymWorkout,
   type SetValues,
+  type WorkoutCategory,
   type WorkoutExercise,
 } from "@/lib/gym";
 import { readStorage, writeStorage } from "@/lib/local-store";
@@ -47,48 +59,73 @@ function formatSet(set: SetValues, bodyweight: boolean) {
   return `${formatKg(set.weight)} × ${set.reps}`;
 }
 
-export const GYM_MIGRATION_NOTE = (
-  <>Die Datenbank-Migration 005 fehlt noch. Trainings bleiben bis dahin nur auf diesem Gerät. Führe <code className="rounded bg-amber-500/15 px-1">supabase/migrations/005_gym.sql</code> im Supabase SQL-Editor aus.</>
-);
-
-export function GymNote() {
+export function GymNote({ level }: { level: "005" | "006" }) {
   return (
     <div role="status" className="flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
       <AlertTriangle size={16} className="mt-0.5 shrink-0" />
-      <span>{GYM_MIGRATION_NOTE}</span>
+      {level === "005" ? (
+        <span>Die Datenbank-Migration 005 fehlt noch. Trainings bleiben bis dahin nur auf diesem Gerät. Führe <code className="rounded bg-amber-500/15 px-1">supabase/migrations/005_gym.sql</code> und danach <code className="rounded bg-amber-500/15 px-1">006_gym_categories_routines.sql</code> im Supabase SQL-Editor aus.</span>
+      ) : (
+        <span>Die Datenbank-Migration 006 fehlt noch. Kategorien, Vorlagen und dein Split bleiben bis dahin nur auf diesem Gerät. Führe <code className="rounded bg-amber-500/15 px-1">supabase/migrations/006_gym_categories_routines.sql</code> im Supabase SQL-Editor aus.</span>
+      )}
     </div>
   );
+}
+
+const weekdayLetters = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+
+function shiftKey(dateKey: string, days: number) {
+  const date = parseDateKey(dateKey);
+  date.setDate(date.getDate() + days);
+  return getDateKey(date);
 }
 
 export function GymView({
   workouts,
   exercises,
+  routines,
+  split,
   todayKey,
-  showMigrationNote,
+  migrationNote,
   onSaveWorkout,
   onDeleteWorkout,
   onCreateExercise,
+  onSaveRoutine,
+  onDeleteRoutine,
+  onSaveSplit,
   onOpenProgress,
 }: {
   workouts: GymWorkout[];
   exercises: GymExercise[];
+  routines: GymRoutine[];
+  split: WorkoutCategory[];
   todayKey: string;
-  showMigrationNote: boolean;
+  migrationNote: "005" | "006" | null;
   onSaveWorkout: (workout: GymWorkout, immediate?: boolean) => void;
   onDeleteWorkout: (id: string) => void;
   onCreateExercise: (exercise: GymExercise) => void;
+  onSaveRoutine: (routine: GymRoutine) => void;
+  onDeleteRoutine: (id: string) => void;
+  onSaveSplit: (split: WorkoutCategory[]) => void;
   onOpenProgress: () => void;
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [routineDraft, setRoutineDraft] = useState<{ routine: GymRoutine; isNew: boolean } | null>(null);
+  const [splitOpen, setSplitOpen] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState<WorkoutCategory | "all">("all");
+  const [routineFilter, setRoutineFilter] = useState<WorkoutCategory | "all">("all");
   const running = workouts.filter((workout) => !workout.finishedAt).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] ?? null;
   const editing = (editingId && workouts.find((workout) => workout.id === editingId)) || running;
-  const finished = useMemo(() => workouts.filter((workout) => workout.finishedAt).sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.startedAt.localeCompare(a.startedAt)), [workouts]);
   const exerciseMap = useMemo(() => new Map(exercises.map((exercise) => [exercise.id, exercise])), [exercises]);
+  const finished = useMemo(() => workouts
+    .filter((workout) => workout.finishedAt)
+    .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.startedAt.localeCompare(a.startedAt))
+    .map((workout) => ({ workout, category: effectiveCategory(workout, exerciseMap), suggested: !workout.category })), [workouts, exerciseMap]);
 
-  // Up to four recent workouts with different names, to repeat with one tap.
-  const templates = useMemo(() => {
+  // Recent workouts with different names, to repeat with one tap when there are no routines yet.
+  const recentByName = useMemo(() => {
     const seen = new Set<string>();
-    return finished.filter((workout) => {
+    return finished.filter(({ workout }) => {
       const key = workout.name.trim().toLowerCase();
       if (seen.has(key) || !workout.exercises.length) return false;
       seen.add(key);
@@ -97,14 +134,32 @@ export function GymView({
   }, [finished]);
 
   const weekStart = getIsoWeekStart(getIsoWeekValue(todayKey)) ?? todayKey;
-  const thisWeek = finished.filter((workout) => workout.dateKey >= weekStart);
-  const weekVolume = thisWeek.reduce((sum, workout) => sum + workoutVolume(workout), 0);
-  const last = finished[0];
+  const weekDays = Array.from({ length: 7 }, (_, index) => shiftKey(weekStart, index));
+  const thisWeek = finished.filter(({ workout }) => workout.dateKey >= weekStart);
+  const weekVolume = thisWeek.reduce((sum, { workout }) => sum + workoutVolume(workout), 0);
+  const next = nextInSplit(split, workouts, exerciseMap);
+  const nextRoutines = next ? routines.filter((routine) => routine.category === next) : [];
+  const nextLast = next ? finished.find(({ category }) => category === next)?.workout : undefined;
+  const routineCategories = workoutCategories.filter((category) => routines.some((routine) => routine.category === category.id));
+  const visibleRoutines = routines.filter((routine) => routineFilter === "all" || routine.category === routineFilter);
+  const historyCategories = workoutCategories.filter((category) => finished.some((entry) => entry.category === category.id));
+  const visibleHistory = finished.filter((entry) => historyFilter === "all" || entry.category === historyFilter);
 
   function start(workout: GymWorkout) {
     onSaveWorkout(workout, true);
     setEditingId(null);
     window.scrollTo({ top: 0 });
+  }
+
+  function startNext() {
+    if (!next) return;
+    if (nextRoutines[0]) start(workoutFromRoutine(nextRoutines[0], todayKey, workouts));
+    else if (nextLast) start(repeatWorkout(nextLast, todayKey, workouts, exerciseMap));
+    else start(newWorkout(todayKey, categoryInfo(next)?.label ?? "Training", next));
+  }
+
+  function saveAsRoutine(workout: GymWorkout) {
+    setRoutineDraft({ routine: routineFromWorkout(workout, effectiveCategory(workout, exerciseMap), routines.length), isNew: true });
   }
 
   return (
@@ -117,7 +172,7 @@ export function GymView({
         <button type="button" onClick={onOpenProgress} className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs font-medium text-forest hover:bg-surface-2"><TrendingUp size={14} />Progress ansehen</button>
       </div>
 
-      {showMigrationNote && <GymNote />}
+      {migrationNote && <GymNote level={migrationNote} />}
 
       {editing ? (
         <WorkoutEditor
@@ -128,10 +183,11 @@ export function GymView({
           exerciseMap={exerciseMap}
           onChange={onSaveWorkout}
           onCreateExercise={onCreateExercise}
+          onSaveAsRoutine={() => saveAsRoutine(editing)}
           onDone={(result) => {
             const cleaned = withoutEmptySets(result);
             if (!cleaned.exercises.length) onDeleteWorkout(result.id);
-            else onSaveWorkout({ ...cleaned, finishedAt: result.finishedAt ?? new Date().toISOString() }, true);
+            else onSaveWorkout({ ...cleaned, category: cleaned.category ?? effectiveCategory(cleaned, exerciseMap), finishedAt: result.finishedAt ?? new Date().toISOString() }, true);
             setEditingId(null);
             window.scrollTo({ top: 0 });
           }}
@@ -143,78 +199,172 @@ export function GymView({
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <StatTile tone="accent" label="Diese Woche" value={String(thisWeek.length)} unit={thisWeek.length === 1 ? "Training" : "Trainings"} icon={<Dumbbell size={14} />} />
             <StatTile label="Volumen Woche" value={formatNumber(weekVolume / 1000, 1)} unit="t" caption="kg × Wdh, ohne Aufwärmen" />
-            <StatTile label="Letztes Training" value={last ? formatters.dayMonthShort.format(parseDateKey(last.dateKey)) : "—"} caption={last?.name} />
+            <StatTile label="Letztes Training" value={finished[0] ? formatters.dayMonthShort.format(parseDateKey(finished[0].workout.dateKey)) : "—"} caption={finished[0] && <CategoryBadge category={finished[0].category} suggested={finished[0].suggested} />} />
             <StatTile label="Gesamt" value={String(finished.length)} unit="Trainings" />
           </div>
 
+          <Card aria-labelledby="gym-week-heading">
+            <CardHeader id="gym-week-heading" title="Deine Woche" icon={<CalendarDays size={16} />} subtitle={split.length ? `Split: ${split.map((category) => categoryInfo(category)?.label).join(" → ")}` : "Noch kein Split festgelegt"}>
+              <button type="button" onClick={() => setSplitOpen(true)} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line px-3 py-1.5 text-xs font-medium text-forest hover:bg-surface-2"><Repeat size={13} />{split.length ? "Split ändern" : "Split wählen"}</button>
+            </CardHeader>
+            <ol className="grid grid-cols-7 gap-1.5">
+              {weekDays.map((key, index) => {
+                const done = finished.filter(({ workout }) => workout.dateKey === key);
+                const isToday = key === todayKey;
+                return (
+                  <li key={key} className={cn("flex min-h-16 flex-col items-center gap-1 rounded-xl px-0.5 py-2", isToday ? "bg-sage" : "bg-surface-2")}>
+                    <span className={cn("text-[11px] font-semibold", isToday ? "text-forest" : "text-muted")}>{weekdayLetters[index]}</span>
+                    {done.length ? done.map(({ workout, category }) => (
+                      <span key={workout.id} title={workout.name} className="w-full truncate rounded-md px-0.5 text-center text-[10px] font-semibold text-white" style={{ background: categoryInfo(category)?.color ?? "var(--muted)" }}>
+                        {categoryInfo(category)?.label.slice(0, 4) ?? "•"}
+                      </span>
+                    )) : <span className="text-[11px] text-muted/60">–</span>}
+                  </li>
+                );
+              })}
+            </ol>
+            {next && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line px-4 py-3">
+                <div className="min-w-0">
+                  <p className="text-xs text-muted">Als Nächstes laut Split</p>
+                  <p className="mt-0.5 flex items-center gap-2 text-sm font-semibold text-ink">
+                    <CategoryBadge category={next} />
+                    <span className="truncate">{nextRoutines[0]?.name ?? nextLast?.name ?? "Neues Training"}</span>
+                  </p>
+                </div>
+                <button type="button" onClick={startNext} className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-forest px-4 text-sm font-semibold text-forest-contrast hover:bg-forest/90"><Play size={15} />Starten</button>
+              </div>
+            )}
+          </Card>
+
           <Card aria-labelledby="gym-start-heading">
-            <CardHeader id="gym-start-heading" title="Training starten" icon={<Play size={16} />} subtitle="Beim Eintragen siehst du Gewicht und Wiederholungen vom letzten Mal." />
-            <div className="grid gap-2 sm:grid-cols-2">
-              <button type="button" onClick={() => start(newWorkout(todayKey))} className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-forest px-4 text-sm font-semibold text-forest-contrast hover:bg-forest/90">
-                <Plus size={18} />Leeres Training
-              </button>
-              {templates.map((template) => (
-                <button key={template.id} type="button" onClick={() => start(repeatWorkout(template, todayKey, workouts))} className="flex h-12 items-center gap-3 rounded-2xl border border-line px-4 text-left hover:border-forest/40 hover:bg-surface-2">
+            <CardHeader id="gym-start-heading" title="Vorlagen" icon={<Play size={16} />} subtitle="Deine Trainings nach Kategorie. Beim Eintragen siehst du die Werte vom letzten Mal.">
+              <button type="button" onClick={() => setRoutineDraft({ routine: { id: crypto.randomUUID(), name: "", category: routineFilter === "all" ? null : routineFilter, exercises: [], sortOrder: routines.length, updatedAt: "" }, isNew: true })} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line px-3 py-1.5 text-xs font-medium text-forest hover:bg-surface-2"><Plus size={13} />Neu</button>
+            </CardHeader>
+            {routineCategories.length > 1 && <FilterChips value={routineFilter} onChange={setRoutineFilter} categories={routineCategories} />}
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-2 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+              {visibleRoutines.map((routine) => (
+                <div key={routine.id} className="flex items-center gap-2 rounded-2xl border border-line p-2 pl-3" style={{ borderLeft: `4px solid ${categoryInfo(routine.category)?.color ?? "var(--line)"}` }}>
+                  <button type="button" onClick={() => setRoutineDraft({ routine, isNew: false })} className="min-w-0 flex-1 text-left">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 truncate text-sm font-semibold text-ink">{routine.name}</span>
+                      <CategoryBadge category={routine.category} />
+                    </span>
+                    <span className="block truncate text-xs text-muted">{routine.exercises.map((entry) => exerciseMap.get(entry.exerciseId)?.name ?? "?").join(", ")}</span>
+                  </button>
+                  <button type="button" disabled={Boolean(running)} onClick={() => start(workoutFromRoutine(routine, todayKey, workouts))} aria-label={`${routine.name} starten`} className="grid size-10 shrink-0 place-items-center rounded-xl bg-forest text-forest-contrast hover:bg-forest/90 disabled:opacity-40"><Play size={16} /></button>
+                </div>
+              ))}
+              {!routines.length && recentByName.map(({ workout, category }) => (
+                <button key={workout.id} type="button" onClick={() => start(repeatWorkout(workout, todayKey, workouts, exerciseMap))} className="flex h-14 items-center gap-3 rounded-2xl border border-line px-4 text-left hover:border-forest/40 hover:bg-surface-2">
                   <Copy size={16} className="shrink-0 text-forest" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold text-ink">{template.name}</span>
-                    <span className="block truncate text-xs text-muted">{template.exercises.length} Übungen · zuletzt {formatters.dayMonthShort.format(parseDateKey(template.dateKey))}</span>
+                    <span className="flex min-w-0 items-center gap-2"><span className="min-w-0 truncate text-sm font-semibold text-ink">{workout.name}</span><CategoryBadge category={category} /></span>
+                    <span className="block truncate text-xs text-muted">Wiederholen · {workout.exercises.length} Übungen · {formatters.dayMonthShort.format(parseDateKey(workout.dateKey))}</span>
                   </span>
                 </button>
               ))}
+              <button type="button" onClick={() => start(newWorkout(todayKey, routineFilter === "all" ? "Training" : categoryInfo(routineFilter)?.label, routineFilter === "all" ? null : routineFilter))} className="flex h-14 items-center justify-center gap-2 rounded-2xl border border-dashed border-line px-4 text-sm font-semibold text-forest hover:bg-surface-2">
+                <Plus size={18} />Leeres Training
+              </button>
             </div>
+            {!routines.length && <p className="mt-3 text-xs text-muted">Tipp: Lege mit „Neu“ Vorlagen wie Push A, Pull A, Legs an, oder speichere ein Training aus dem Verlauf als Vorlage.</p>}
           </Card>
 
           <Card aria-labelledby="gym-history-heading">
-            <CardHeader id="gym-history-heading" title="Verlauf" icon={<History size={16} />} subtitle={finished.length ? `${finished.length} Trainings` : undefined} />
-            {finished.length ? (
+            <CardHeader id="gym-history-heading" title="Verlauf" icon={<History size={16} />} subtitle={finished.length ? `${visibleHistory.length} Trainings` : undefined} />
+            {historyCategories.length > 1 && <FilterChips value={historyFilter} onChange={setHistoryFilter} categories={historyCategories} />}
+            {visibleHistory.length ? (
               <ul className="grid grid-cols-[minmax(0,1fr)] gap-2">
-                {finished.slice(0, 60).map((workout) => (
+                {visibleHistory.slice(0, 60).map(({ workout, category, suggested }) => (
                   <WorkoutHistoryItem
                     key={workout.id}
                     workout={workout}
+                    category={category}
+                    suggested={suggested}
                     exerciseMap={exerciseMap}
                     onEdit={() => { setEditingId(workout.id); window.scrollTo({ top: 0 }); }}
-                    onRepeat={() => start(repeatWorkout(workout, todayKey, workouts))}
+                    onRepeat={() => start(repeatWorkout(workout, todayKey, workouts, exerciseMap))}
+                    onSaveAsRoutine={() => saveAsRoutine(workout)}
                     onDelete={() => onDeleteWorkout(workout.id)}
                     canRepeat={!running}
                   />
                 ))}
               </ul>
             ) : (
-              <p className="rounded-2xl bg-surface-2 px-4 py-6 text-center text-sm text-muted">Noch kein Training eingetragen. Starte dein erstes Training oben.</p>
+              <p className="rounded-2xl bg-surface-2 px-4 py-6 text-center text-sm text-muted">{finished.length ? "Keine Trainings in dieser Kategorie." : "Noch kein Training eingetragen. Starte dein erstes Training oben."}</p>
             )}
           </Card>
         </>
       )}
+
+      <RoutineEditor
+        routine={routineDraft?.routine ?? null}
+        onClose={() => setRoutineDraft(null)}
+        onSave={onSaveRoutine}
+        onDelete={routineDraft && !routineDraft.isNew ? onDeleteRoutine : undefined}
+        exercises={exercises}
+        exerciseMap={exerciseMap}
+        workouts={workouts}
+        onCreateExercise={onCreateExercise}
+      />
+      <SplitSheet open={splitOpen} onClose={() => setSplitOpen(false)} split={split} onSave={onSaveSplit} />
+    </div>
+  );
+}
+
+function FilterChips({ value, onChange, categories }: { value: WorkoutCategory | "all"; onChange: (value: WorkoutCategory | "all") => void; categories: typeof workoutCategories }) {
+  return (
+    <div role="group" aria-label="Nach Kategorie filtern" className="-mx-1 mb-3 flex gap-1.5 overflow-x-auto px-1 pb-1">
+      <button type="button" aria-pressed={value === "all"} onClick={() => onChange("all")} className={cn("shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium", value === "all" ? "border-forest bg-sage text-forest" : "border-line text-muted hover:text-ink")}>Alle</button>
+      {categories.map((category) => (
+        <button
+          key={category.id}
+          type="button"
+          aria-pressed={value === category.id}
+          onClick={() => onChange(value === category.id ? "all" : category.id)}
+          className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium", value === category.id ? "text-white" : "border-line text-muted hover:text-ink")}
+          style={value === category.id ? { background: category.color, borderColor: category.color } : undefined}
+        >
+          {value !== category.id && <i className="size-1.5 rounded-full" style={{ background: category.color }} />}
+          {category.label}
+        </button>
+      ))}
     </div>
   );
 }
 
 function WorkoutHistoryItem({
   workout,
+  category,
+  suggested,
   exerciseMap,
   onEdit,
   onRepeat,
+  onSaveAsRoutine,
   onDelete,
   canRepeat,
 }: {
   workout: GymWorkout;
+  category: WorkoutCategory | null;
+  suggested: boolean;
   exerciseMap: Map<string, GymExercise>;
   onEdit: () => void;
   onRepeat: () => void;
+  onSaveAsRoutine: () => void;
   onDelete: () => void;
   canRepeat: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const volume = workoutVolume(workout);
+  const color = categoryInfo(category)?.color;
   return (
     <li className="rounded-2xl border border-line">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center gap-3 px-3.5 py-3 text-left">
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-sage text-forest"><Dumbbell size={18} /></span>
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl" style={{ background: color ? `color-mix(in srgb, ${color} 16%, transparent)` : "var(--sage)", color: color ?? "var(--forest)" }}><Dumbbell size={18} /></span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold text-ink">{workout.name}</span>
+          <span className="flex min-w-0 items-center gap-2"><span className="min-w-0 truncate text-sm font-semibold text-ink">{workout.name}</span><CategoryBadge category={category} suggested={suggested} /></span>
           <span className="block truncate text-xs text-muted">
             {formatters.weekdayDayMonth.format(parseDateKey(workout.dateKey))} · {formatDuration(workoutMinutes(workout))} · {workoutSetCount(workout)} Sätze{volume > 0 && ` · ${formatNumber(volume, 0)} kg`}
           </span>
@@ -239,6 +389,7 @@ function WorkoutHistoryItem({
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" onClick={onEdit} className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-2"><Pencil size={13} />Bearbeiten</button>
             {canRepeat && <button type="button" onClick={onRepeat} className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-2"><Copy size={13} />Wiederholen</button>}
+            <button type="button" onClick={onSaveAsRoutine} className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-2"><BookmarkPlus size={13} />Als Vorlage</button>
             {confirmDelete ? (
               <span className="inline-flex items-center gap-1.5">
                 <button type="button" onClick={onDelete} className="rounded-full bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700">Wirklich löschen</button>
@@ -268,6 +419,7 @@ function WorkoutEditor({
   onDone,
   onDiscard,
   onCancelEdit,
+  onSaveAsRoutine,
 }: {
   workout: GymWorkout;
   workouts: GymWorkout[];
@@ -278,6 +430,7 @@ function WorkoutEditor({
   onDone: (workout: GymWorkout) => void;
   onDiscard: () => void;
   onCancelEdit?: () => void;
+  onSaveAsRoutine: () => void;
 }) {
   const isRunning = !workout.finishedAt;
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -319,6 +472,7 @@ function WorkoutEditor({
             <input type="date" value={workout.dateKey} max={undefined} onChange={(event) => event.target.value && update({ dateKey: event.target.value }, true)} aria-label="Datum" className="h-9 shrink-0 rounded-xl border border-line bg-surface px-2 text-sm text-ink" />
           )}
         </div>
+        <CategoryPicker value={workout.category} suggested={categoryFromName(workout.name) ?? inferCategory(workoutPlanOf(workout), exerciseMap)} onChange={(category) => update({ category }, true)} />
         <p className="text-xs text-muted">
           {formatters.weekdayFullDate.format(parseDateKey(workout.dateKey))} · {doneSets} Sätze abgehakt{volume > 0 && ` · ${formatNumber(volume, 0)} kg Volumen`}
         </p>
@@ -342,12 +496,15 @@ function WorkoutEditor({
         <Plus size={18} />Übung hinzufügen
       </button>
 
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-2 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
         <button type="button" onClick={() => onDone(workout)} className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-forest text-sm font-semibold text-forest-contrast hover:bg-forest/90">
           <Check size={18} />{isRunning ? "Training beenden" : "Fertig"}
         </button>
         {onCancelEdit ? (
-          <button type="button" onClick={onCancelEdit} className="h-12 rounded-2xl border border-line text-sm font-semibold text-ink hover:bg-surface-2">Schließen</button>
+          <div className="flex gap-2">
+            <button type="button" onClick={onSaveAsRoutine} className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl border border-line text-sm font-semibold text-ink hover:bg-surface-2"><BookmarkPlus size={16} />Als Vorlage</button>
+            <button type="button" onClick={onCancelEdit} className="h-12 flex-1 rounded-2xl border border-line text-sm font-semibold text-ink hover:bg-surface-2">Schließen</button>
+          </div>
         ) : confirmDiscard ? (
           <div className="flex gap-2">
             <button type="button" onClick={onDiscard} className="h-12 flex-1 rounded-2xl bg-red-600 text-sm font-semibold text-white hover:bg-red-700">Wirklich verwerfen</button>
@@ -432,6 +589,7 @@ function ExerciseBlock({
               ? <>Letztes Mal ({formatters.dayMonthShort.format(parseDateKey(previous.workout.dateKey))}): {previous.sets.filter((set) => set.type === "normal").map((set) => formatSet(set, bodyweight)).join(", ")}</>
               : "Zum ersten Mal dabei"}
           </p>
+          {block.targetReps && <p className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-forest"><Target size={12} />Ziel: {block.sets.filter((set) => set.type === "normal").length} × {block.targetReps.replace("-", "–")} Wdh</p>}
         </div>
         {confirmRemove ? (
           <span className="flex shrink-0 items-center gap-1">
@@ -490,7 +648,7 @@ function ExerciseBlock({
                 inputMode="numeric"
                 aria-label={`Wiederholungen Satz ${index + 1}`}
                 value={set.reps}
-                placeholder={prev ? String(prev.reps) : "0"}
+                placeholder={prev ? String(prev.reps) : block.targetReps ? block.targetReps.split("-").at(-1) : "0"}
                 onChange={(event) => updateSet(set.id, { reps: event.target.value.replace(/\D/g, "").slice(0, 4) })}
                 className={cn("h-9 w-full min-w-0 rounded-lg border border-line bg-surface px-1 text-center text-base tabular-nums text-ink outline-none placeholder:text-muted/60 focus-visible:ring-2 focus-visible:ring-forest sm:text-sm", set.done && "border-transparent bg-sage font-semibold")}
               />
@@ -504,6 +662,7 @@ function ExerciseBlock({
                   const fill: Partial<GymSet> = { done: true };
                   if (!set.reps && prev) fill.reps = String(prev.reps);
                   if (!set.weight && prev && prev.weight > 0) fill.weight = amountInput(prev.weight);
+                  if (!set.reps && !prev && block.targetReps) fill.reps = block.targetReps.split("-").at(-1);
                   if (!(fill.reps ?? set.reps)) return;
                   updateSet(set.id, fill, true);
                   onSetDone();
