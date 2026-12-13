@@ -3,8 +3,19 @@
  * Every value is kept in memory as well, so the dashboard keeps working when
  * localStorage is blocked.
  */
-import { DATE_KEY_PATTERN, getDateKey, getWeekdayAbbreviation, isDateKeyFormat } from "@/lib/dates";
-import { emptyTrackerValues, habitNames, trackerFields, type TrackerValues } from "@/lib/tracker-config";
+import { DATE_KEY_PATTERN, isDateKeyFormat } from "@/lib/dates";
+import {
+  defaultHabits,
+  emptyTrackerValues,
+  HABIT_DETAIL_MAX,
+  HABIT_ID_MAX,
+  HABIT_NAME_MAX,
+  isHabitIconKey,
+  NOTE_MAX,
+  trackerFields,
+  type HabitDefinition,
+  type TrackerValues,
+} from "@/lib/tracker-config";
 
 export type TodoScope = "day" | "week";
 
@@ -20,14 +31,25 @@ export type TodoItem = {
 
 export type DayHistory<T> = Record<string, T>;
 
-export type WeekDay = {
-  key: string;
-  weekday: string;
-  dayNumber: number;
-  isToday: boolean;
-  completed: string[];
-  values: TrackerValues;
+export type CalendarEvent = {
+  id: string;
+  title: string;
+  dateKey: string;
+  /** "HH:MM" or null for an all-day event. */
+  startTime: string | null;
+  endTime: string | null;
+  location: string;
+  createdAt: string;
 };
+
+export type CalendarFeed = {
+  id: string;
+  name: string;
+  url: string;
+  color: string;
+};
+
+export const EVENT_TITLE_MAX = 120;
 
 const changeEvent = "daymark-habits-change";
 export const cloudUserStorageKey = "daymark-cloud-user";
@@ -107,11 +129,88 @@ function createStoredValue<T>(key: string, normalize: (raw: unknown) => T, seria
 /* Normalizers                                                         */
 /* ------------------------------------------------------------------ */
 
+/** Completed habit ids of one day. */
 export function normalizeHabits(value: unknown) {
   if (!Array.isArray(value)) return [];
   return [...new Set(value.filter(
-    (name): name is string => typeof name === "string" && habitNames.has(name),
+    (id): id is string => typeof id === "string" && id.length > 0 && id.length <= HABIT_ID_MAX,
   ))];
+}
+
+export function normalizeHabitDefinitions(value: unknown): HabitDefinition[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  return value.flatMap((entry, index): HabitDefinition[] => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const item = entry as Record<string, unknown>;
+    const id = typeof item.id === "string" ? item.id : "";
+    const name = typeof item.name === "string" ? item.name.trim().slice(0, HABIT_NAME_MAX) : "";
+    if (!id || id.length > HABIT_ID_MAX || !name || seen.has(id)) return [];
+    seen.add(id);
+    const target = Number(item.weeklyTarget);
+    return [{
+      id,
+      name,
+      detail: typeof item.detail === "string" ? item.detail.trim().slice(0, HABIT_DETAIL_MAX) : "",
+      icon: isHabitIconKey(item.icon) ? item.icon : "target",
+      weeklyTarget: Number.isInteger(target) && target >= 1 && target <= 7 ? target : 7,
+      sortOrder: Number.isFinite(Number(item.sortOrder)) ? Number(item.sortOrder) : index,
+      archived: item.archived === true,
+      startDate: isDateKeyFormat(item.startDate) ? item.startDate : "",
+      updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : "",
+    }];
+  }).sort((first, second) => first.sortOrder - second.sortOrder);
+}
+
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function normalizeEvents(value: unknown): CalendarEvent[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry): CalendarEvent[] => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const item = entry as Record<string, unknown>;
+    const title = typeof item.title === "string" ? item.title.trim().slice(0, EVENT_TITLE_MAX) : "";
+    if (typeof item.id !== "string" || !title || !isDateKeyFormat(item.dateKey)) return [];
+    const startTime = typeof item.startTime === "string" && TIME_PATTERN.test(item.startTime) ? item.startTime : null;
+    const endTime = startTime && typeof item.endTime === "string" && TIME_PATTERN.test(item.endTime) && item.endTime > startTime ? item.endTime : null;
+    return [{
+      id: item.id,
+      title,
+      dateKey: item.dateKey,
+      startTime,
+      endTime,
+      location: typeof item.location === "string" ? item.location.trim().slice(0, 120) : "",
+      createdAt: typeof item.createdAt === "string" ? item.createdAt : "",
+    }];
+  });
+}
+
+export function normalizeFeeds(value: unknown): CalendarFeed[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry): CalendarFeed[] => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const item = entry as Record<string, unknown>;
+    if (typeof item.id !== "string" || typeof item.url !== "string") return [];
+    const url = normalizeFeedUrl(item.url);
+    if (!url) return [];
+    return [{
+      id: item.id,
+      name: typeof item.name === "string" && item.name.trim() ? item.name.trim().slice(0, 40) : "Kalender",
+      url,
+      color: typeof item.color === "string" && /^#[0-9a-f]{6}$/i.test(item.color) ? item.color : "#4f7cac",
+    }];
+  });
+}
+
+/** Accepts https:// and webcal:// links and returns them as https. */
+export function normalizeFeedUrl(value: string) {
+  const trimmed = value.trim().replace(/^webcals?:\/\//i, "https://");
+  try {
+    const url = new URL(trimmed);
+    return url.protocol === "https:" && trimmed.length <= 2000 ? url.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 export function normalizeTrackerValues(value: unknown): TrackerValues {
@@ -119,7 +218,8 @@ export function normalizeTrackerValues(value: unknown): TrackerValues {
   return Object.fromEntries(
     trackerFields.map((key) => {
       const candidate = (value as Record<string, unknown>)[key];
-      return [key, typeof candidate === "string" || typeof candidate === "number" ? String(candidate) : ""];
+      const text = typeof candidate === "string" || typeof candidate === "number" ? String(candidate) : "";
+      return [key, key === "note" ? text.slice(0, NOTE_MAX) : text];
     }),
   ) as TrackerValues;
 }
@@ -188,9 +288,46 @@ const trackerStore = createStoredValue<DayHistory<TrackerValues>>(
 
 const todoStore = createStoredValue<TodoItem[]>("daymark-todos", normalizeTodos, (todos) => todos, []);
 
+/** null = never customised, so the default habits apply. */
+const habitDefinitionStore = createStoredValue<HabitDefinition[] | null>(
+  "daymark-habit-defs",
+  (raw) => Array.isArray(raw) ? normalizeHabitDefinitions(raw) : null,
+  (definitions) => definitions,
+  null,
+);
+
+const eventStore = createStoredValue<CalendarEvent[]>("daymark-events", normalizeEvents, (events) => events, []);
+const feedStore = createStoredValue<CalendarFeed[]>("daymark-calendar-feeds", normalizeFeeds, (feeds) => feeds, []);
+
 export const getStoredDays = habitStore.read;
 export const getStoredTrackerDays = trackerStore.read;
 export const getStoredTodos = todoStore.read;
+export const getStoredEvents = eventStore.read;
+export const getStoredFeeds = feedStore.read;
+
+/** All habit definitions including archived ones, sorted. */
+export function getStoredHabitDefinitions() {
+  return habitDefinitionStore.read() ?? defaultHabits;
+}
+
+export function hasCustomHabitDefinitions() {
+  return habitDefinitionStore.read() !== null;
+}
+
+export function saveHabitDefinitions(definitions: HabitDefinition[]) {
+  habitDefinitionStore.write(normalizeHabitDefinitions(definitions));
+  notifyChange();
+}
+
+export function saveEvents(events: CalendarEvent[]) {
+  eventStore.write(normalizeEvents(events));
+  notifyChange();
+}
+
+export function saveFeeds(feeds: CalendarFeed[]) {
+  feedStore.write(normalizeFeeds(feeds));
+  notifyChange();
+}
 
 export function saveCompleted(dateKey: string, completed: string[]) {
   habitStore.write({ ...getStoredDays(), [dateKey]: completed });
@@ -209,14 +346,24 @@ export function saveTodos(items: TodoItem[]) {
 }
 
 export function storeLocalHistories(
-  habitDays: DayHistory<string[]>,
-  trackerDays: DayHistory<TrackerValues>,
-  todos: TodoItem[],
+  data: {
+    habitDays: DayHistory<string[]>;
+    trackerDays: DayHistory<TrackerValues>;
+    todos: TodoItem[];
+    /** undefined keeps the stored definitions, null resets them to the defaults. */
+    habitDefinitions?: HabitDefinition[] | null;
+    events: CalendarEvent[];
+    feeds: CalendarFeed[];
+  },
   userId: string,
 ) {
-  habitStore.write(habitDays);
-  trackerStore.write(trackerDays);
-  todoStore.write(todos);
+  habitStore.write(data.habitDays);
+  trackerStore.write(data.trackerDays);
+  todoStore.write(data.todos);
+  if (data.habitDefinitions) habitDefinitionStore.write(data.habitDefinitions);
+  else if (data.habitDefinitions === null) habitDefinitionStore.reset(null);
+  eventStore.write(data.events);
+  feedStore.write(data.feeds);
   writeStorage(cloudUserStorageKey, userId);
   notifyChange();
 }
@@ -225,33 +372,8 @@ export function clearLocalHistories() {
   habitStore.reset({});
   trackerStore.reset({});
   todoStore.reset([]);
+  habitDefinitionStore.reset(null);
+  eventStore.reset([]);
+  feedStore.reset([]);
   notifyChange();
-}
-
-/* ------------------------------------------------------------------ */
-/* Snapshots for useSyncExternalStore                                  */
-/* ------------------------------------------------------------------ */
-
-export const emptyWeekSnapshot = "[]";
-
-/** The last seven days (oldest first) with their habits and tracker values. */
-export function getWeekSnapshot() {
-  const today = new Date();
-  const todayKey = getDateKey(today);
-  const habitDays = getStoredDays();
-  const trackerDays = getStoredTrackerDays();
-  const week: WeekDay[] = Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(today);
-    date.setDate(today.getDate() - (6 - index));
-    const key = getDateKey(date);
-    return {
-      key,
-      weekday: getWeekdayAbbreviation(date),
-      dayNumber: date.getDate(),
-      isToday: key === todayKey,
-      completed: habitDays[key] ?? [],
-      values: trackerDays[key] ?? { ...emptyTrackerValues },
-    };
-  });
-  return JSON.stringify(week);
 }
