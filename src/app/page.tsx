@@ -6,6 +6,8 @@ import { AlertTriangle, ChevronRight, ListTodo, LogOut, Sparkles } from "lucide-
 import { BottomNav, Logo, Sidebar, viewHashes, type View } from "@/components/app/navigation";
 import { AgendaIcon, AgendaList } from "@/components/calendar/agenda-list";
 import { CalendarView, monthGridRange } from "@/components/calendar/calendar-view";
+import { GymProgressView } from "@/components/gym/gym-progress-view";
+import { GymView } from "@/components/gym/gym-view";
 import { StatsView } from "@/components/stats/stats-view";
 import { TodoListCard } from "@/components/tasks/todo-list-card";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -36,6 +38,20 @@ import {
   type HistorySnapshot,
 } from "@/lib/cloud-sync";
 import { getIsoWeekStart, getIsoWeekValue, getLocalDateKey, parseDateKey } from "@/lib/dates";
+import {
+  builtInExercises,
+  clearGymLocal,
+  deleteWorkout,
+  emptyGymSnapshot,
+  flushGymSyncs,
+  getGymSnapshot,
+  loadGymCloud,
+  saveCustomExercises,
+  saveWorkout,
+  type GymExercise,
+  type GymSnapshot,
+  type GymWorkout,
+} from "@/lib/gym";
 import { dayProgress } from "@/lib/habit-stats";
 import {
   getStoredEvents,
@@ -204,6 +220,7 @@ export default function Home() {
     const timeoutId = window.setTimeout(() => controller.abort(), 15_000);
 
     loadAndMigrateCloudHistory(user.id, controller.signal)
+      .then(() => loadGymCloud(user.id, controller.signal))
       .then(() => {
         if (cancelled) return;
         setActiveCloudUserId(user.id);
@@ -234,14 +251,15 @@ export default function Home() {
 
   useEffect(() => {
     // Send typed values that are still waiting for the debounce before the tab goes away.
+    const flushAll = () => { flushDebouncedDaySyncs(); flushGymSyncs(); };
     const flushWhenHidden = () => {
-      if (document.visibilityState === "hidden") flushDebouncedDaySyncs();
+      if (document.visibilityState === "hidden") flushAll();
     };
     document.addEventListener("visibilitychange", flushWhenHidden);
-    window.addEventListener("pagehide", flushDebouncedDaySyncs);
+    window.addEventListener("pagehide", flushAll);
     return () => {
       document.removeEventListener("visibilitychange", flushWhenHidden);
-      window.removeEventListener("pagehide", flushDebouncedDaySyncs);
+      window.removeEventListener("pagehide", flushAll);
     };
   }, []);
 
@@ -282,11 +300,13 @@ export default function Home() {
       if (user && getActiveCloudUserId() !== user.id) {
         throw new Error("Abmelden erst möglich, wenn die Cloud-Daten erfolgreich geladen wurden.");
       }
+      flushGymSyncs();
       await waitForCloudWrites();
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
       setActiveCloudUserId(null);
       clearLocalCloudCopy();
+      clearGymLocal();
     } catch (error) {
       setCloudError(error instanceof Error ? error.message : "Abmelden fehlgeschlagen.");
       setSyncStatus("error");
@@ -306,6 +326,10 @@ export default function Home() {
 
   const historySnapshot = useSyncExternalStore(subscribeToChanges, getHistorySnapshot, () => emptyHistorySnapshot);
   const history = useMemo(() => JSON.parse(historySnapshot) as HistorySnapshot, [historySnapshot]);
+  const gymSnapshot = useSyncExternalStore(subscribeToChanges, getGymSnapshot, () => emptyGymSnapshot);
+  const gym = useMemo(() => JSON.parse(gymSnapshot) as GymSnapshot, [gymSnapshot]);
+  const gymExercises = useMemo(() => [...builtInExercises, ...gym.customExercises], [gym.customExercises]);
+  const gymNote = Boolean(user) && gym.cloudChecked && !gym.cloudReady;
   const activeDayKey = selectedDayKey && todayKey && selectedDayKey <= todayKey ? selectedDayKey : todayKey;
   const calendarSelected = calendarDayKey ?? activeDayKey;
   const monthKey = calendarMonth ?? activeDayKey.slice(0, 7);
@@ -426,6 +450,18 @@ export default function Home() {
     watchCloudWrite(syncCloudTodo(updatedItem));
   }
 
+  function saveGymWorkout(workout: GymWorkout, immediate = false) {
+    watchCloudWrite(saveWorkout(workout, { immediate }));
+  }
+
+  function removeGymWorkout(id: string) {
+    watchCloudWrite(deleteWorkout(id));
+  }
+
+  function createGymExercise(exercise: GymExercise) {
+    watchCloudWrite(saveCustomExercises([...gym.customExercises, exercise]));
+  }
+
   function retryCloudSync() {
     if (!user) return;
     setCloudError("");
@@ -498,7 +534,8 @@ export default function Home() {
       {syncLabel}
     </span>
   );
-  const badges = { tasks: overdueCount };
+  const runningWorkout = gym.workouts.some((workout) => !workout.finishedAt);
+  const badges = { tasks: overdueCount, gym: runningWorkout && view !== "gym" ? 1 : 0 };
 
   return (
     <div className="min-h-dvh lg:pl-60">
@@ -575,6 +612,29 @@ export default function Home() {
             trackers={history.trackers}
             todayKey={todayKey}
             onSelectDay={(key) => { changeDay(key); changeView("today"); }}
+          />
+        )}
+
+        {view === "gym" && (
+          <GymView
+            workouts={gym.workouts}
+            exercises={gymExercises}
+            todayKey={todayKey}
+            showMigrationNote={gymNote}
+            onSaveWorkout={saveGymWorkout}
+            onDeleteWorkout={removeGymWorkout}
+            onCreateExercise={createGymExercise}
+            onOpenProgress={() => changeView("progress")}
+          />
+        )}
+
+        {view === "progress" && (
+          <GymProgressView
+            workouts={gym.workouts}
+            exercises={gymExercises}
+            todayKey={todayKey}
+            showMigrationNote={gymNote}
+            onOpenGym={() => changeView("gym")}
           />
         )}
 

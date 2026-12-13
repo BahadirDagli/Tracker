@@ -1,16 +1,18 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { BarChart3, CalendarDays, CheckCircle2, ListTodo, LogOut, Sparkles } from "lucide-react";
+import { BarChart3, CalendarDays, CheckCircle2, Dumbbell, ListTodo, LogOut, Sparkles, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type View = "today" | "stats" | "calendar" | "tasks";
+export type View = "today" | "stats" | "gym" | "progress" | "calendar" | "tasks";
 
-export const viewHashes: Record<View, string> = { today: "heute", stats: "statistik", calendar: "kalender", tasks: "aufgaben" };
+export const viewHashes: Record<View, string> = { today: "heute", stats: "statistik", gym: "gym", progress: "gym-progress", calendar: "kalender", tasks: "aufgaben" };
 
-const items: { view: View; label: string; Icon: typeof CheckCircle2 }[] = [
+const items: { view: View; label: string; Icon: typeof CheckCircle2; long?: string }[] = [
   { view: "today", label: "Heute", Icon: CheckCircle2 },
   { view: "stats", label: "Statistik", Icon: BarChart3 },
+  { view: "gym", label: "Gym", Icon: Dumbbell },
+  { view: "progress", label: "Progress", Icon: TrendingUp, long: "Gym-Progress" },
   { view: "calendar", label: "Kalender", Icon: CalendarDays },
   { view: "tasks", label: "Aufgaben", Icon: ListTodo },
 ];
@@ -44,7 +46,7 @@ export function Sidebar({
     <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col border-r border-line bg-surface px-4 py-6 lg:flex">
       <div className="px-2"><Logo /></div>
       <nav aria-label="Hauptnavigation" className="mt-8 grid gap-1">
-        {items.map(({ view: target, label, Icon }) => (
+        {items.map(({ view: target, label, long, Icon }) => (
           <button
             key={target}
             type="button"
@@ -56,7 +58,7 @@ export function Sidebar({
             )}
           >
             <Icon size={18} />
-            <span className="flex-1 text-left">{label}</span>
+            <span className="flex-1 text-left">{long ?? label}</span>
             {badges[target] ? <span className="rounded-full bg-amber-500/15 px-1.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">{badges[target]}</span> : null}
           </button>
         ))}
@@ -77,19 +79,19 @@ export function Sidebar({
 export function BottomNav({ view, onChange, badges }: { view: View; onChange: (view: View) => void; badges: Partial<Record<View, number>> }) {
   return (
     <nav aria-label="Hauptnavigation" className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/90 backdrop-blur-lg lg:hidden">
-      <div className="mx-auto grid max-w-lg grid-cols-4">
+      <div className="mx-auto grid max-w-xl grid-cols-6">
         {items.map(({ view: target, label, Icon }) => (
           <button
             key={target}
             type="button"
             onClick={() => onChange(target)}
             aria-current={view === target ? "page" : undefined}
-            className={cn("relative flex flex-col items-center gap-0.5 pb-2 pt-2.5 text-[11px] font-medium transition-colors", view === target ? "text-forest" : "text-muted")}
+            className={cn("relative flex min-w-0 flex-col items-center gap-0.5 pb-2 pt-2.5 text-[10px] font-medium transition-colors sm:text-[11px]", view === target ? "text-forest" : "text-muted")}
           >
-            <span className={cn("grid h-7 w-14 place-items-center rounded-full transition-colors", view === target && "bg-sage")}>
+            <span className={cn("grid h-7 w-11 place-items-center rounded-full transition-colors sm:w-14", view === target && "bg-sage")}>
               <Icon size={20} strokeWidth={view === target ? 2.2 : 1.8} />
             </span>
-            {label}
+            <span className="max-w-full truncate px-0.5">{label}</span>
             {badges[target] ? <span className="absolute right-[calc(50%-22px)] top-1.5 grid min-w-4 place-items-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white">{badges[target]}</span> : null}
           </button>
         ))}

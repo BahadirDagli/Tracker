@@ -73,7 +73,7 @@ type CloudFeedRow = { id: string; name: string; url: string; color: string };
 
 /** Postgres / PostgREST codes for a table or column that does not exist yet. */
 const MISSING_CODES = new Set(["42P01", "PGRST205", "42703", "PGRST204"]);
-const isMissingSchema = (error: { code?: string } | null) => Boolean(error?.code && MISSING_CODES.has(error.code));
+export const isMissingSchema = (error: { code?: string } | null) => Boolean(error?.code && MISSING_CODES.has(error.code));
 
 type CloudTodoRow = {
   id: string;
@@ -126,7 +126,7 @@ export function clearLocalCloudCopy() {
 /* ------------------------------------------------------------------ */
 
 /** A set of ids persisted per user, e.g. dates or todo ids still to sync. */
-function createPendingSet(storageKey: string) {
+export function createPendingSet(storageKey: string) {
   const memory: Record<string, string[]> = {};
   const persist = (userId: string) => writeStorage(`${storageKey}:${userId}`, JSON.stringify(memory[userId]));
 
@@ -539,7 +539,7 @@ type CloudClient = NonNullable<typeof supabase>;
  * Appends a write to the shared queue. The write is skipped if the user signed
  * out (or todos are not set up, for todo writes) before it gets its turn.
  */
-function enqueueCloudWrite(
+export function enqueueCloudWrite(
   options: { requiresTodos?: boolean; requiresV4?: boolean; before?: (userId: string) => void },
   write: (client: CloudClient, userId: string) => Promise<void>,
 ): Promise<void> {
