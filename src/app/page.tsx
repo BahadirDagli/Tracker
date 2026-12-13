@@ -6,6 +6,7 @@ import { AlertTriangle, ChevronRight, ListTodo, LogOut, Sparkles } from "lucide-
 import { BottomNav, Logo, Sidebar, viewHashes, type View } from "@/components/app/navigation";
 import { AgendaIcon, AgendaList } from "@/components/calendar/agenda-list";
 import { CalendarView, monthGridRange } from "@/components/calendar/calendar-view";
+import { FingerView } from "@/components/finger/finger-view";
 import { GymProgressView } from "@/components/gym/gym-progress-view";
 import { GymView } from "@/components/gym/gym-view";
 import { StatsView } from "@/components/stats/stats-view";
@@ -57,9 +58,22 @@ import {
   type GymSnapshot,
   type GymWorkout,
 } from "@/lib/gym";
+import {
+  FINGER_HABIT_ID,
+  clearFingerLocal,
+  deleteSession,
+  emptyFingerSnapshot,
+  getFingerSnapshot,
+  loadFingerCloud,
+  saveSession,
+  type FingerSession,
+  type FingerSnapshot,
+} from "@/lib/finger";
 import { dayProgress } from "@/lib/habit-stats";
 import {
+  getStoredDays,
   getStoredEvents,
+  getStoredHabitDefinitions,
   getStoredTodos,
   saveCompleted,
   saveEvents,
@@ -226,6 +240,7 @@ export default function Home() {
 
     loadAndMigrateCloudHistory(user.id, controller.signal)
       .then(() => loadGymCloud(user.id, controller.signal))
+      .then(() => loadFingerCloud(user.id, controller.signal))
       .then(() => {
         if (cancelled) return;
         setActiveCloudUserId(user.id);
@@ -312,6 +327,7 @@ export default function Home() {
       setActiveCloudUserId(null);
       clearLocalCloudCopy();
       clearGymLocal();
+      clearFingerLocal();
     } catch (error) {
       setCloudError(error instanceof Error ? error.message : "Abmelden fehlgeschlagen.");
       setSyncStatus("error");
@@ -333,6 +349,8 @@ export default function Home() {
   const history = useMemo(() => JSON.parse(historySnapshot) as HistorySnapshot, [historySnapshot]);
   const gymSnapshot = useSyncExternalStore(subscribeToChanges, getGymSnapshot, () => emptyGymSnapshot);
   const gym = useMemo(() => JSON.parse(gymSnapshot) as GymSnapshot, [gymSnapshot]);
+  const fingerSnapshot = useSyncExternalStore(subscribeToChanges, getFingerSnapshot, () => emptyFingerSnapshot);
+  const finger = useMemo(() => JSON.parse(fingerSnapshot) as FingerSnapshot, [fingerSnapshot]);
   const gymExercises = useMemo(() => [...builtInExercises, ...gym.customExercises], [gym.customExercises]);
   const gymNote = !user || !gym.cloudChecked ? null : !gym.cloudReady ? "005" as const : !gym.v6Ready ? "006" as const : null;
   const activeDayKey = selectedDayKey && todayKey && selectedDayKey <= todayKey ? selectedDayKey : todayKey;
@@ -477,6 +495,49 @@ export default function Home() {
 
   function saveGymSplit(split: WorkoutCategory[]) {
     watchCloudWrite(saveSplit(split));
+  }
+
+  /** Adds the "Fingertraining" habit if it does not exist yet (or brings it back from the archive). */
+  const ensureFingerHabit = useCallback(() => {
+    const definitions = getStoredHabitDefinitions();
+    const existing = definitions.find((habit) => habit.id === FINGER_HABIT_ID);
+    if (existing && !existing.archived) return;
+    const next = existing
+      ? definitions.map((habit) => habit.id === FINGER_HABIT_ID ? { ...habit, archived: false, updatedAt: new Date().toISOString() } : habit)
+      : [...definitions, {
+          id: FINGER_HABIT_ID,
+          name: "Fingertraining",
+          detail: "Wird nach einem Fingerboard-Workout automatisch abgehakt",
+          icon: "hand" as const,
+          weeklyTarget: 7,
+          sortOrder: Math.max(-1, ...definitions.map((habit) => habit.sortOrder)) + 1,
+          archived: false,
+          startDate: getLocalDateKey(0),
+          updatedAt: new Date().toISOString(),
+        }];
+    saveHabitDefinitions(next);
+    void syncCloudHabitDefinitions(next).catch(() => undefined);
+  }, []);
+
+  // Create the habit once the finger tab is opened and the cloud data has loaded.
+  const historyLoaded = syncStatus === "synced" || syncStatus === "local";
+  useEffect(() => {
+    if (view === "finger" && historyLoaded) ensureFingerHabit();
+  }, [view, historyLoaded, ensureFingerHabit]);
+
+  function saveFingerSession(session: FingerSession) {
+    watchCloudWrite(saveSession(session));
+    if (!session.completed) return;
+    ensureFingerHabit();
+    const done = getStoredDays()[session.dateKey] ?? [];
+    if (!done.includes(FINGER_HABIT_ID)) {
+      saveCompleted(session.dateKey, [...done, FINGER_HABIT_ID]);
+      watchCloudWrite(syncCloudDay(session.dateKey));
+    }
+  }
+
+  function removeFingerSession(id: string) {
+    watchCloudWrite(deleteSession(id));
   }
 
   function retryCloudSync() {
@@ -657,6 +718,16 @@ export default function Home() {
             todayKey={todayKey}
             migrationNote={gymNote}
             onOpenGym={() => changeView("gym")}
+          />
+        )}
+
+        {view === "finger" && (
+          <FingerView
+            sessions={finger.sessions}
+            todayKey={todayKey}
+            migrationNote={Boolean(user && finger.cloudChecked && !finger.cloudReady)}
+            onSave={saveFingerSession}
+            onDelete={removeFingerSession}
           />
         )}
 

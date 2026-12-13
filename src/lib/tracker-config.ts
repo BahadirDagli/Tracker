@@ -7,6 +7,7 @@ import {
   Droplets,
   Dumbbell,
   Footprints,
+  Hand,
   Heart,
   Leaf,
   Moon,
@@ -43,6 +44,7 @@ export const habitIcons = {
   pen: PenLine,
   phone: Smartphone,
   target: Target,
+  hand: Hand,
 } as const satisfies Record<string, LucideIcon>;
 
 export type HabitIconKey = keyof typeof habitIcons;
