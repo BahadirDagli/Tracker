@@ -1,24 +1,8 @@
-import { timingSafeEqual } from "node:crypto";
-import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
-import { isDateKeyFormat } from "@/lib/dates";
+import { createHealthSyncClient, getHealthSyncConfig, isAuthorized, isDateKey } from "@/lib/health-sync";
 
 type Stage = "awake" | "rem" | "core" | "deep" | "asleep";
 type Sample = { start: string; end: string; stage: Stage };
-
-function isAuthorized(request: Request, expectedToken: string) {
-  const authorization = request.headers.get("authorization") ?? "";
-  if (!authorization.startsWith("Bearer ")) return false;
-  const provided = Buffer.from(authorization.slice(7));
-  const expected = Buffer.from(expectedToken);
-  return provided.length === expected.length && timingSafeEqual(provided, expected);
-}
-
-function isDateKey(value: unknown): value is string {
-  if (!isDateKeyFormat(value)) return false;
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
 
 function parseSamples(value: unknown): Sample[] | null {
   if (!Array.isArray(value) || value.length === 0 || value.length > 500) return null;
@@ -41,11 +25,9 @@ function parseSamples(value: unknown): Sample[] | null {
 }
 
 export async function POST(request: Request) {
-  const token = process.env.HEALTH_SYNC_TOKEN;
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseSecretKey = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const userId = process.env.HEALTH_SYNC_USER_ID;
-  if (!token || !supabaseUrl || !supabaseSecretKey || !userId) return NextResponse.json({ error: "Health-Synchronisierung ist serverseitig noch nicht eingerichtet." }, { status: 503 });
+  const config = getHealthSyncConfig();
+  if (!config) return NextResponse.json({ error: "Health-Synchronisierung ist serverseitig noch nicht eingerichtet." }, { status: 503 });
+  const { token, supabaseUrl, supabaseSecretKey, userId } = config;
   if (!isAuthorized(request, token)) return NextResponse.json({ error: "Nicht autorisiert." }, { status: 401 });
 
   let payload: unknown;
@@ -57,7 +39,7 @@ export async function POST(request: Request) {
 
   const sleepSeconds = samples.reduce((total, sample) => total + (sample.stage === "awake" ? 0 : (Date.parse(sample.end) - Date.parse(sample.start)) / 1000), 0);
   const sleepHours = Math.round((sleepSeconds / 3600) * 100) / 100;
-  const supabase = createClient(supabaseUrl, supabaseSecretKey, { auth: { autoRefreshToken: false, persistSession: false } });
+  const supabase = createHealthSyncClient(supabaseUrl, supabaseSecretKey);
   const rows = samples.map((sample) => ({ user_id: userId, sleep_date: date, start: sample.start, end_at: sample.end, stage: sample.stage }));
   // Replace the whole night: a re-sync with corrected stages must not leave
   // the old intervals behind next to the new ones.

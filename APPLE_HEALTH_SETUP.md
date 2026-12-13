@@ -14,3 +14,24 @@ Stages accepted: `Wach`, `REM`, `Core`, `Tief`, `Asleep`. The server stores each
 - `HEALTH_SYNC_TOKEN`
 
 After adding variables or code, redeploy. The iPhone Shortcut will POST to `https://trackerstats-teal.vercel.app/api/health/sleep` with `Authorization: Bearer <HEALTH_SYNC_TOKEN>`, `Content-Type: application/json`, and the JSON above. Filter out `In Bed`, keep `Awake` for the chart, and send all stage samples for the wake date.
+
+# MyFitnessPal-Werte über Apple Health
+
+MyFitnessPal schreibt Kalorien und Makros nach Apple Health. Ein Kurzbefehl schickt die Tagessummen an `POST /api/health/nutrition`. Es braucht keine Migration (die Spalten `kcal`, `carbs`, `fat`, `protein` in `daily_entries` gibt es schon) und dieselben Vercel-Variablen wie oben.
+
+```json
+{"date":"2026-12-12","kcal":2150,"carbs":210.5,"fat":70,"protein":160}
+```
+
+Fehlende oder leere Werte zählen als 0. Sind alle vier 0, wird nichts überschrieben.
+
+## Einmal einrichten
+1. In MyFitnessPal (iPhone): **Mehr → Apps & Geräte → Apple Health** verbinden und **Ernährung** schreiben erlauben. In der Health-App unter **Teilen → Apps → MyFitnessPal** prüfen, dass Aktivenergie… und vor allem **Nahrungsenergie, Kohlenhydrate, Fett gesamt, Protein** freigegeben sind.
+2. Kurzbefehl „Daymark Ernährung“ anlegen:
+   - **Datum** → *Aktuelles Datum*; **Zum Datum addieren** → −1 Tage (für gestern). Variable `Tag`.
+   - **Datum formatieren** `Tag` → Eigenes Format `yyyy-MM-dd`. Variable `Datum`.
+   - Viermal **Health-Proben suchen**: Typ *Nahrungsenergie* / *Kohlenhydrate* / *Fett gesamt* / *Protein*, Filter *Startdatum ist* `Tag` (ganzer Tag), danach **Statistiken berechnen → Summe**. Variablen `kcal`, `carbs`, `fat`, `protein`. Bei Energie die Einheit *kcal* wählen.
+   - **Inhalte von URL abrufen**: `https://trackerstats-teal.vercel.app/api/health/nutrition`, Methode POST, Header `Authorization: Bearer <HEALTH_SYNC_TOKEN>`, Body JSON mit `date`=`Datum`, `kcal`, `carbs`, `fat`, `protein` (Typ Zahl).
+3. **Automation → Tageszeit** (z. B. 08:00, täglich) → Kurzbefehl ausführen, **Sofort ausführen** aktivieren.
+
+Für den heutigen Zwischenstand den Kurzbefehl ohne „−1 Tage“ duplizieren und bei Bedarf manuell starten; ein neuer Lauf überschreibt die Werte des Tages.
