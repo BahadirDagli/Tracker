@@ -1,14 +1,16 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { AlertCircle, ChevronLeft, ChevronRight, Link2, ListTodo, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { AlertCircle, ChevronLeft, ChevronRight, Link2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { AgendaList } from "@/components/calendar/agenda-list";
+import { DueBadge, PriorityIcon, StatusIcon } from "@/components/tasks/ticket-parts";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, ProgressRing, Sheet } from "@/components/ui/card";
 import type { AgendaItem } from "@/lib/agenda";
-import { formatNumber, formatters, getDateKey, getMonthKey, parseDateKey } from "@/lib/dates";
+import { formatIsoWeek, formatNumber, formatters, getDateKey, getIsoWeekStart, getIsoWeekValue, getMonthKey, parseDateKey } from "@/lib/dates";
 import { dayProgress, type HabitHistory } from "@/lib/habit-stats";
-import { normalizeFeedUrl, type CalendarEvent, type CalendarFeed, type TodoItem } from "@/lib/local-store";
+import { normalizeFeedUrl, TODO_TITLE_MAX, type CalendarEvent, type CalendarFeed, type TodoItem } from "@/lib/local-store";
+import { compareTickets, isOverdue, priorityMeta, ticketKey } from "@/lib/tasks";
 import { mainMetrics, moodOptions, type HabitDefinition, type TrackerValues } from "@/lib/tracker-config";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +37,9 @@ export function CalendarView({
   history,
   trackers,
   todos,
+  onToggleTodo,
+  onAddTodo,
+  onOpenTasks,
   agenda,
   agendaErrors,
   agendaLoading,
@@ -55,6 +60,9 @@ export function CalendarView({
   history: HabitHistory;
   trackers: Record<string, TrackerValues>;
   todos: TodoItem[];
+  onToggleTodo: (id: string) => void;
+  onAddTodo: (item: TodoItem) => void;
+  onOpenTasks: () => void;
   agenda: Record<string, AgendaItem[]>;
   agendaErrors: Record<string, string>;
   agendaLoading: boolean;
@@ -76,13 +84,15 @@ export function CalendarView({
     return date;
   });
   const changeMonth = (offset: number) => onMonthChange(getMonthKey(new Date(monthDate.getFullYear(), monthDate.getMonth() + offset, 1)));
-  const openTodos = (key: string) => todos.filter((todo) => todo.scope === "day" && todo.dateKey === key && !todo.completed).length;
+  const dueTodos = (key: string) => todos.filter((todo) => todo.scope === "day" && todo.dateKey === key).sort((first, second) => Number(first.completed) - Number(second.completed) || compareTickets(first, second));
 
   const selected = parseDateKey(selectedKey || todayKey);
   const selectedProgress = dayProgress(habits, history, selectedKey);
   const values = trackers[selectedKey];
   const mood = moodOptions.find((option) => String(option.value) === values?.mood);
-  const selectedTodos = todos.filter((todo) => todo.scope === "day" && todo.dateKey === selectedKey);
+  const selectedTodos = dueTodos(selectedKey);
+  const selectedWeekStart = getIsoWeekStart(getIsoWeekValue(selectedKey || todayKey)) ?? "";
+  const weekTodos = todos.filter((todo) => todo.scope === "week" && todo.weekStart === selectedWeekStart).sort((first, second) => Number(first.completed) - Number(second.completed) || compareTickets(first, second));
   const errorCount = Object.keys(agendaErrors).length;
 
   return (
@@ -90,7 +100,7 @@ export function CalendarView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-ink">Kalender</h1>
-          <p className="text-sm text-muted">Habits, Werte und Termine pro Tag</p>
+          <p className="text-sm text-muted">Habits, Werte, Termine und fällige Aufgaben pro Tag</p>
         </div>
         <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setFeedSheet(true)}>
           <Link2 size={14} />Kalender-Abos{feeds.length > 0 && <span className="rounded-full bg-sage px-1.5 text-[10px] text-forest">{feeds.length}</span>}
@@ -129,7 +139,8 @@ export function CalendarView({
               const future = key > todayKey;
               const progress = future ? null : dayProgress(habits, history, key);
               const items = agenda[key] ?? [];
-              const todoCount = openTodos(key);
+              const dayTodos = dueTodos(key);
+              const openTodoCount = dayTodos.filter((todo) => !todo.completed).length;
               const level = progress && progress.total ? (progress.done === 0 ? 0 : Math.max(1, Math.ceil(progress.ratio * 4))) : null;
               return (
                 <button
@@ -137,7 +148,7 @@ export function CalendarView({
                   type="button"
                   onClick={() => onSelect(key)}
                   aria-pressed={isSelected}
-                  aria-label={`${formatters.weekdayFullDate.format(date)}${progress ? `, ${progress.done} von ${progress.total} Habits` : ""}${items.length ? `, ${items.length} Termine` : ""}`}
+                  aria-label={`${formatters.weekdayFullDate.format(date)}${progress ? `, ${progress.done} von ${progress.total} Habits` : ""}${items.length ? `, ${items.length} Termine` : ""}${openTodoCount ? `, ${openTodoCount} Aufgaben fällig` : ""}`}
                   className={cn(
                     "relative flex min-h-14 flex-col items-stretch rounded-xl border p-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest sm:min-h-24 sm:p-1.5",
                     isSelected ? "border-forest ring-1 ring-forest" : "border-transparent hover:border-line",
@@ -147,19 +158,28 @@ export function CalendarView({
                 >
                   <span className="flex items-center justify-between">
                     <span className={cn("grid size-6 place-items-center rounded-full text-xs font-semibold tabular-nums", isToday ? "bg-forest text-forest-contrast" : "text-ink")}>{date.getDate()}</span>
-                    {todoCount > 0 && <span className="hidden items-center gap-0.5 text-[10px] text-muted sm:inline-flex"><ListTodo size={10} />{todoCount}</span>}
                   </span>
                   {/* Phones: dots. Larger screens: titles. */}
                   <span className="mt-auto flex flex-wrap gap-0.5 pt-1 sm:hidden">
                     {items.slice(0, 3).map((item) => <i key={item.key} className="size-1.5 rounded-full" style={{ background: item.color }} />)}
+                    {dayTodos.filter((todo) => !todo.completed).slice(0, 3).map((todo) => <i key={todo.id} className={cn("size-1.5 rounded-[2px] border", isOverdue(todo, todayKey) ? "border-red-500 bg-red-500/40" : "border-forest")} />)}
                   </span>
                   <span className="mt-1 hidden min-w-0 flex-col gap-0.5 sm:flex">
-                    {items.slice(0, 2).map((item) => (
+                    {items.slice(0, dayTodos.length ? 1 : 2).map((item) => (
                       <span key={item.key} className="truncate rounded px-1 py-px text-[10px] font-medium text-ink" style={{ background: `color-mix(in oklab, ${item.color} 20%, var(--surface))` }}>
                         {!item.allDay && item.sortTime && <span className="tabular-nums text-muted">{item.sortTime} </span>}{item.title}
                       </span>
                     ))}
-                    {items.length > 2 && <span className="px-1 text-[10px] text-muted">+{items.length - 2} weitere</span>}
+                    {dayTodos.slice(0, items.length ? 1 : 2).map((todo) => (
+                      <span key={todo.id} className={cn("flex min-w-0 items-center gap-1 rounded border border-dashed px-1 py-px text-[10px] font-medium", todo.completed ? "border-line text-muted line-through" : isOverdue(todo, todayKey) ? "border-red-500/50 text-red-700 dark:text-red-300" : "border-forest/40 text-ink")}>
+                        <StatusIcon status={todo.status} size={9} /><span className="truncate">{todo.title}</span>
+                      </span>
+                    ))}
+                    {(() => {
+                      const shown = Math.min(items.length, dayTodos.length ? 1 : 2) + Math.min(dayTodos.length, items.length ? 1 : 2);
+                      const rest = items.length + dayTodos.length - shown;
+                      return rest > 0 && <span className="px-1 text-[10px] text-muted">+{rest} weitere</span>;
+                    })()}
                   </span>
                 </button>
               );
@@ -168,6 +188,7 @@ export function CalendarView({
           <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted">
             <span className="inline-flex items-center gap-1"><i className="size-2.5 rounded-sm" style={{ background: "color-mix(in oklab, var(--heat-4) 55%, var(--surface))" }} />Alle Habits erledigt</span>
             <span className="inline-flex items-center gap-1"><i className="size-2.5 rounded-sm" style={{ background: "var(--forest)" }} />Eigene Termine</span>
+            <span className="inline-flex items-center gap-1"><i className="size-2.5 rounded-sm border border-dashed border-forest" />Fällige Aufgaben</span>
             {feeds.map((feed) => <span key={feed.id} className="inline-flex items-center gap-1"><i className="size-2.5 rounded-sm" style={{ background: feed.color }} />{feed.name}</span>)}
             {agendaLoading && <span>Termine werden geladen …</span>}
           </p>
@@ -207,16 +228,16 @@ export function CalendarView({
           <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Termine</p>
           <AgendaList items={agenda[selectedKey] ?? []} dateKey={selectedKey} onAdd={onAddEvent} onDelete={onDeleteEvent} />
 
-          {selectedTodos.length > 0 && (
+          <div className="mb-1 mt-4 flex items-center justify-between">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted">Fällige Aufgaben</p>
+            <button type="button" onClick={onOpenTasks} className="inline-flex items-center gap-0.5 text-xs font-medium text-forest hover:underline">Alle<ChevronRight size={13} /></button>
+          </div>
+          <TaskDayList items={selectedTodos} todayKey={todayKey} onToggle={onToggleTodo} emptyText="Nichts fällig an diesem Tag." />
+          <QuickTodo key={selectedKey} dateKey={selectedKey} onAdd={onAddTodo} />
+          {weekTodos.length > 0 && (
             <>
-              <p className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-muted">Aufgaben</p>
-              <ul className="grid gap-1 text-sm">
-                {selectedTodos.map((todo) => (
-                  <li key={todo.id} className={cn("flex items-center gap-2", todo.completed ? "text-muted line-through" : "text-ink")}>
-                    <i className={cn("size-2 shrink-0 rounded-full", todo.completed ? "bg-forest" : "border border-muted")} />{todo.title}
-                  </li>
-                ))}
-              </ul>
+              <p className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-muted">Fällig in {formatIsoWeek(selectedWeekStart).split(" / ")[0]}</p>
+              <TaskDayList items={weekTodos} todayKey={todayKey} onToggle={onToggleTodo} />
             </>
           )}
         </Card>
@@ -224,6 +245,50 @@ export function CalendarView({
 
       <FeedManager open={feedSheet} onClose={() => setFeedSheet(false)} feeds={feeds} errors={agendaErrors} onSave={onSaveFeeds} onReload={onReloadFeeds} cloudNote={feedsCloudNote} />
     </div>
+  );
+}
+
+function TaskDayList({ items, todayKey, onToggle, emptyText }: { items: TodoItem[]; todayKey: string; onToggle: (id: string) => void; emptyText?: string }) {
+  if (!items.length) return emptyText ? <p className="py-1 text-sm text-muted">{emptyText}</p> : null;
+  return (
+    <ul className="grid gap-0.5">
+      {items.map((todo) => (
+        <li key={todo.id} className="flex items-center gap-2 rounded-xl py-1">
+          <button type="button" onClick={() => onToggle(todo.id)} aria-pressed={todo.completed} aria-label={todo.completed ? `Wieder öffnen: ${todo.title}` : `Erledigt: ${todo.title}`} className="-m-1 grid size-8 shrink-0 place-items-center rounded-lg hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest">
+            <StatusIcon status={todo.status} />
+          </button>
+          <span className="min-w-0 flex-1">
+            <span className={cn("block truncate text-sm", todo.completed ? "text-muted line-through" : "text-ink")}>{todo.title}</span>
+            <span className="flex items-center gap-1.5 text-[10px] text-muted">
+              <span className="tabular-nums">{ticketKey(todo)}</span>
+              {todo.priority !== 0 && <span className="inline-flex items-center gap-0.5"><PriorityIcon priority={todo.priority} size={10} />{priorityMeta[todo.priority].label}</span>}
+              {isOverdue(todo, todayKey) && <DueBadge item={todo} todayKey={todayKey} />}
+            </span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function QuickTodo({ dateKey, onAdd }: { dateKey: string; onAdd: (item: TodoItem) => void }) {
+  const [title, setTitle] = useState("");
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = title.trim();
+    if (!trimmed || !dateKey) return;
+    const now = new Date().toISOString();
+    onAdd({
+      id: crypto.randomUUID(), number: 0, title: trimmed.slice(0, TODO_TITLE_MAX), description: "", status: "todo", priority: 0, labels: [],
+      scope: "day", dateKey, weekStart: null, completed: false, createdAt: now, updatedAt: now,
+    });
+    setTitle("");
+  }
+  return (
+    <form onSubmit={submit} className="mt-1.5 flex gap-1.5">
+      <input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={TODO_TITLE_MAX} placeholder="Aufgabe für diesen Tag …" aria-label="Aufgabe für diesen Tag anlegen" className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-base text-ink outline-none placeholder:text-muted focus-visible:ring-2 focus-visible:ring-forest sm:text-sm" />
+      <Button type="submit" size="icon" variant="outline" disabled={!title.trim()} aria-label="Aufgabe anlegen" className="size-9"><Plus size={15} /></Button>
+    </form>
   );
 }
 

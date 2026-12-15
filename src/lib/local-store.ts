@@ -17,16 +17,36 @@ import {
   type TrackerValues,
 } from "@/lib/tracker-config";
 
-export type TodoScope = "day" | "week";
+/** "day" = due on a date, "week" = due within an ISO week, "none" = no due date (backlog). */
+export type TodoScope = "day" | "week" | "none";
+
+export const todoStatuses = ["backlog", "todo", "in_progress", "done"] as const;
+export type TodoStatus = (typeof todoStatuses)[number];
+
+/** 0 = none, 1 = urgent, 2 = high, 3 = medium, 4 = low (like Linear). */
+export type TodoPriority = 0 | 1 | 2 | 3 | 4;
+
+export const TODO_TITLE_MAX = 160;
+export const TODO_DESCRIPTION_MAX = 4000;
+export const TODO_LABEL_MAX = 24;
+export const TODO_LABELS_MAX = 8;
 
 export type TodoItem = {
   id: string;
+  /** Short running number shown as ticket key, e.g. T-12. */
+  number: number;
   title: string;
+  description: string;
+  status: TodoStatus;
+  priority: TodoPriority;
+  labels: string[];
   scope: TodoScope;
   dateKey: string | null;
   weekStart: string | null;
+  /** Always the same as status === "done"; kept for older code and the database column. */
   completed: boolean;
   createdAt: string;
+  updatedAt: string;
 };
 
 export type DayHistory<T> = Record<string, T>;
@@ -247,25 +267,58 @@ function normalizeDayHistory<T>(value: unknown, normalizeDay: (day: unknown) => 
   return {};
 }
 
+export function normalizeLabels(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const labels: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") continue;
+    const label = entry.trim().replace(/\s+/g, " ").slice(0, TODO_LABEL_MAX);
+    if (label && !labels.some((existing) => existing.toLowerCase() === label.toLowerCase())) labels.push(label);
+    if (labels.length >= TODO_LABELS_MAX) break;
+  }
+  return labels;
+}
+
+function isTodoStatus(value: unknown): value is TodoStatus {
+  return typeof value === "string" && (todoStatuses as readonly string[]).includes(value);
+}
+
 export function normalizeTodos(value: unknown): TodoItem[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((entry): TodoItem[] => {
+  const items = value.flatMap((entry): TodoItem[] => {
     if (typeof entry !== "object" || entry === null) return [];
     const item = entry as Record<string, unknown>;
     if (typeof item.id !== "string" || typeof item.title !== "string" || !item.title.trim()) return [];
     const isDay = item.scope === "day" && isDateKeyFormat(item.dateKey);
-    const isWeek = item.scope === "week" && isDateKeyFormat(item.weekStart);
-    if (!isDay && !isWeek) return [];
+    const isWeek = !isDay && item.scope === "week" && isDateKeyFormat(item.weekStart);
+    const scope: TodoScope = isDay ? "day" : isWeek ? "week" : "none";
+    // Older items only knew "completed"; their status follows from it.
+    const status: TodoStatus = isTodoStatus(item.status) ? item.status : item.completed === true ? "done" : "todo";
+    const priority = typeof item.priority === "number" && Number.isInteger(item.priority) && item.priority >= 0 && item.priority <= 4 ? item.priority as TodoPriority : 0;
+    const createdAt = typeof item.createdAt === "string" ? item.createdAt : "";
     return [{
       id: item.id,
-      title: item.title.trim().slice(0, 160),
-      scope: isDay ? "day" : "week",
+      number: typeof item.number === "number" && Number.isInteger(item.number) && item.number > 0 ? item.number : 0,
+      title: item.title.trim().slice(0, TODO_TITLE_MAX),
+      description: typeof item.description === "string" ? item.description.slice(0, TODO_DESCRIPTION_MAX) : "",
+      status,
+      priority,
+      labels: normalizeLabels(item.labels),
+      scope,
       dateKey: isDay ? item.dateKey as string : null,
       weekStart: isWeek ? item.weekStart as string : null,
-      completed: item.completed === true,
-      createdAt: typeof item.createdAt === "string" ? item.createdAt : "",
+      completed: status === "done",
+      createdAt,
+      updatedAt: typeof item.updatedAt === "string" && item.updatedAt ? item.updatedAt : createdAt,
     }];
   });
+  // Give items without a ticket number one, in the order they were created.
+  let next = Math.max(0, ...items.map((item) => item.number)) + 1;
+  [...items]
+    .filter((item) => item.number === 0)
+    .sort((first, second) => first.createdAt.localeCompare(second.createdAt) || first.id.localeCompare(second.id))
+    .forEach((item) => { item.number = next++; });
+  return items;
 }
 
 /* ------------------------------------------------------------------ */
