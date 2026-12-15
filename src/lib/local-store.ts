@@ -222,11 +222,25 @@ export function normalizeFeeds(value: unknown): CalendarFeed[] {
   });
 }
 
+/**
+ * Rapla (e.g. rapla.dhbw.de) shows a timetable as a web page at /rapla/calendar?…,
+ * while the iCal feed of the same timetable lives at /rapla/ical?…. Links copied from
+ * the browser are rewritten to the feed so they can be subscribed directly.
+ */
+function toRaplaIcalUrl(url: URL) {
+  const match = url.pathname.match(/^(.*\/rapla)\/(?:calendar|internal_calendar)\/?$/i);
+  if (!match || !url.searchParams.has("user") || !url.searchParams.has("file")) return url;
+  const feed = new URL(url.toString());
+  feed.pathname = `${match[1]}/ical`;
+  feed.searchParams.delete("page");
+  return feed;
+}
+
 /** Accepts https:// and webcal:// links and returns them as https. */
 export function normalizeFeedUrl(value: string) {
   const trimmed = value.trim().replace(/^webcals?:\/\//i, "https://");
   try {
-    const url = new URL(trimmed);
+    const url = toRaplaIcalUrl(new URL(trimmed));
     return url.protocol === "https:" && trimmed.length <= 2000 ? url.toString() : null;
   } catch {
     return null;

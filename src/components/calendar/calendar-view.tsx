@@ -335,6 +335,7 @@ function FeedManager({
           <ul className="mt-2 grid list-disc gap-1 pl-4">
             <li><b>Google:</b> calendar.google.com → Einstellungen → Kalender wählen → „Privatadresse im iCal-Format“.</li>
             <li><b>Apple / iCloud:</b> Kalender-App → Kalender teilen → „Öffentlicher Kalender“ → Link kopieren (webcal://…).</li>
+            <li><b>Rapla (DHBW):</b> Den Stundenplan-Link aus dem Browser einfügen (rapla.dhbw.de/rapla/calendar?…). Er wird automatisch in den iCal-Link umgewandelt.</li>
             <li><b>Outlook:</b> outlook.com → Einstellungen → Kalender → Freigegebene Kalender → „Kalender veröffentlichen“ → ICS-Link.</li>
           </ul>
         </details>
