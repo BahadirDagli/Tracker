@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type FormEvent } from "react";
 import type { User } from "@supabase/supabase-js";
-import { AlertTriangle, ChevronRight, ListTodo, LogOut, Sparkles } from "lucide-react";
+import { AlertTriangle, ChevronRight, ListTodo, LogOut, Palette, Sparkles } from "lucide-react";
 import { BottomNav, Logo, Sidebar, viewHashes, type View } from "@/components/app/navigation";
+import { ThemeSheet } from "@/components/app/theme-picker";
 import { AgendaIcon, AgendaList } from "@/components/calendar/agenda-list";
 import { CalendarView, monthGridRange } from "@/components/calendar/calendar-view";
 import { FingerView } from "@/components/finger/finger-view";
@@ -126,6 +127,7 @@ export default function Home() {
   const [calendarMonth, setCalendarMonth] = useState<string | null>(null);
   const [view, setView] = useState<View>("today");
   const [habitManagerOpen, setHabitManagerOpen] = useState(false);
+  const [designOpen, setDesignOpen] = useState(false);
   const [feedReload, setFeedReload] = useState(0);
   const [sleepSamples, setSleepSamples] = useState<SleepStageSample[]>([]);
 
@@ -620,12 +622,13 @@ export default function Home() {
 
   return (
     <div className="min-h-dvh lg:pl-60">
-      <Sidebar view={view} onChange={changeView} badges={badges} account={user?.email} onSignOut={user ? handleSignOut : undefined} syncPill={syncPill} />
+      <Sidebar view={view} onChange={changeView} badges={badges} account={user?.email} onSignOut={user ? handleSignOut : undefined} onOpenDesign={() => setDesignOpen(true)} syncPill={syncPill} />
 
       <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-line bg-background/85 px-4 py-3 backdrop-blur-lg lg:hidden">
         <Logo />
         <div className="flex items-center gap-2">
           {syncPill}
+          <button type="button" onClick={() => setDesignOpen(true)} aria-label="Design" className="grid size-9 place-items-center rounded-full text-muted hover:bg-surface-2 hover:text-ink"><Palette size={16} /></button>
           {user && (
             <button type="button" onClick={handleSignOut} aria-label="Abmelden" className="grid size-9 place-items-center rounded-full text-muted hover:bg-surface-2 hover:text-ink"><LogOut size={16} /></button>
           )}
@@ -789,6 +792,7 @@ export default function Home() {
         onSave={saveHabits}
         cloudNote={cloudNote}
       />
+      <ThemeSheet open={designOpen} onClose={() => setDesignOpen(false)} />
     </div>
   );
 }

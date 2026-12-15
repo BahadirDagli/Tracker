@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { ThemeWatcher } from "@/components/app/theme-picker";
+import { themeInitScript } from "@/lib/theme";
 
 export const metadata: Metadata = {
   title: "daymark — Habit Tracker",
@@ -19,8 +21,15 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="de" className="h-full antialiased">
-      <body className="min-h-full">{children}</body>
+    // The inline script sets the saved design on <html> before first paint, so React must accept those attributes.
+    <html lang="de" className="h-full antialiased" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
+      <body className="min-h-full">
+        <ThemeWatcher />
+        {children}
+      </body>
     </html>
   );
 }

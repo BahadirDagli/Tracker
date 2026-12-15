@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { BarChart3, CalendarDays, CheckCircle2, Dumbbell, Hand, ListTodo, LogOut, Sparkles, TrendingUp } from "lucide-react";
+import { BarChart3, CalendarDays, CheckCircle2, Dumbbell, Hand, ListTodo, LogOut, Palette, Sparkles, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export type View = "today" | "stats" | "gym" | "progress" | "finger" | "calendar" | "tasks";
@@ -34,6 +34,7 @@ export function Sidebar({
   badges,
   account,
   onSignOut,
+  onOpenDesign,
   syncPill,
 }: {
   view: View;
@@ -41,6 +42,7 @@ export function Sidebar({
   badges: Partial<Record<View, number>>;
   account?: string;
   onSignOut?: () => void;
+  onOpenDesign: () => void;
   syncPill?: ReactNode;
 }) {
   return (
@@ -66,6 +68,7 @@ export function Sidebar({
       </nav>
       <div className="mt-auto grid gap-2 px-2 text-xs text-muted">
         {syncPill}
+        <button type="button" onClick={onOpenDesign} className="inline-flex items-center gap-1.5 self-start rounded-lg py-1 font-medium hover:text-ink"><Palette size={13} />Design</button>
         {account && <p className="truncate" title={account}>{account}</p>}
         {onSignOut && (
           <button type="button" onClick={onSignOut} className="inline-flex items-center gap-1.5 self-start rounded-lg py-1 font-medium hover:text-ink"><LogOut size={13} />Abmelden</button>
