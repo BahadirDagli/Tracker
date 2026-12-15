@@ -35,6 +35,7 @@ import {
   emptyTrackerValues,
   extendedFields,
   numericFields,
+  sleepRatingFields,
   trackerFields,
   type HabitDefinition,
   type TrackerField,
@@ -104,6 +105,8 @@ let cloudTodosReady = false;
 let cloudTicketsReady = false;
 /** True once migration 004 (custom habits, mood/notes, appointments) is in the database. */
 let cloudV4Ready = false;
+/** True once migration 009 (sleep rating) is in the database. */
+let cloudV9Ready = false;
 let cloudWriteQueue: Promise<void> = Promise.resolve();
 const cloudChangeVersions: Record<string, number> = {};
 
@@ -127,6 +130,10 @@ export function isCloudV4Ready() {
   return cloudV4Ready;
 }
 
+export function isCloudSleepRatingReady() {
+  return cloudV9Ready;
+}
+
 /** Sends debounced writes right away, then resolves once every queued cloud write has finished. */
 export function waitForCloudWrites() {
   flushDebouncedDaySyncs();
@@ -137,6 +144,7 @@ export function clearLocalCloudCopy() {
   cloudTodosReady = false;
   cloudTicketsReady = false;
   cloudV4Ready = false;
+  cloudV9Ready = false;
   clearLocalHistories();
 }
 
@@ -192,7 +200,8 @@ function toNullableNumber(value: string) {
 
 /** The daily_entries columns this database has. */
 function cloudFields(): readonly TrackerField[] {
-  return cloudV4Ready ? trackerFields : trackerFields.filter((field) => !(extendedFields as readonly string[]).includes(field));
+  const missing: readonly string[] = [...(cloudV4Ready ? [] : extendedFields), ...(cloudV9Ready ? [] : sleepRatingFields)];
+  return missing.length === 0 ? trackerFields : trackerFields.filter((field) => !missing.includes(field));
 }
 
 function toCloudMetrics(values: TrackerValues): CloudMetrics {
@@ -345,6 +354,10 @@ export async function loadAndMigrateCloudHistory(userId: string, signal: AbortSi
     if (columns.error && !isMissingSchema(columns.error)) throw columns.error;
     cloudV4Ready = !columns.error;
   }
+  // Probe for migration 009 (sleep rating).
+  const sleepColumn = await supabase.from("daily_entries").select("sleep_quality").limit(1).abortSignal(signal);
+  if (sleepColumn.error && !isMissingSchema(sleepColumn.error)) throw sleepColumn.error;
+  cloudV9Ready = !sleepColumn.error;
 
   const { data, error } = await supabase
     .from("daily_entries")
@@ -400,10 +413,13 @@ export async function loadAndMigrateCloudHistory(userId: string, signal: AbortSi
     // Custom habits cannot be stored before migration 004; keep their local check marks.
     const localOnlyHabits = cloudV4Ready ? [] : (localHabits[row.log_date] ?? []).filter((id) => !legacyHabitIds.has(id));
     mergedHabits[row.log_date] = [...new Set([...remoteHabits, ...localOnlyHabits])];
-    // Keep a local mood/note if the database cannot store it yet.
-    mergedMetrics[row.log_date] = cloudV4Ready
-      ? normalizeTrackerValues(row)
-      : { ...normalizeTrackerValues(row), mood: localMetrics[row.log_date]?.mood ?? "", note: localMetrics[row.log_date]?.note ?? "" };
+    // Keep a local mood/note/sleep rating if the database cannot store it yet.
+    const local = localMetrics[row.log_date];
+    mergedMetrics[row.log_date] = {
+      ...normalizeTrackerValues(row),
+      ...(cloudV4Ready ? {} : { mood: local?.mood ?? "", note: local?.note ?? "" }),
+      ...(cloudV9Ready ? {} : { sleep_quality: local?.sleep_quality ?? "" }),
+    };
   }
 
   const mergedTodos = await loadAndMigrateCloudTodos(userId, signal, localBelongsToUser);
@@ -772,10 +788,11 @@ export type HistorySnapshot = {
   events: CalendarEvent[];
   feeds: CalendarFeed[];
   v4Ready: boolean;
+  sleepRatingReady: boolean;
 };
 
 export const emptyHistorySnapshot = JSON.stringify({
-  habits: {}, trackers: {}, todos: [], todosCloudReady: false, ticketsCloudReady: false, habitDefinitions: [], events: [], feeds: [], v4Ready: false,
+  habits: {}, trackers: {}, todos: [], todosCloudReady: false, ticketsCloudReady: false, habitDefinitions: [], events: [], feeds: [], v4Ready: false, sleepRatingReady: false,
 } satisfies HistorySnapshot);
 
 export function getHistorySnapshot() {
@@ -789,6 +806,7 @@ export function getHistorySnapshot() {
     events: getStoredEvents(),
     feeds: getStoredFeeds(),
     v4Ready: cloudV4Ready,
+    sleepRatingReady: cloudV9Ready,
   };
   return JSON.stringify(snapshot);
 }

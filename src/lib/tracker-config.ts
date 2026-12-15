@@ -86,9 +86,11 @@ export const defaultHabits: HabitDefinition[] = [
 /* ------------------------------------------------------------------ */
 
 /** Values stored as numbers in public.daily_entries. */
-export const numericFields = ["weight", "sleep", "kcal", "protein", "carbs", "fat", "mood"] as const;
+export const numericFields = ["weight", "sleep", "kcal", "protein", "carbs", "fat", "mood", "sleep_quality"] as const;
 /** Columns added by migration 004; older databases do not have them yet. */
 export const extendedFields = ["mood", "note"] as const;
+/** Column added by migration 009 (sleep rating). */
+export const sleepRatingFields = ["sleep_quality"] as const;
 export const trackerFields = [...numericFields, "note"] as const;
 export type NumericField = (typeof numericFields)[number];
 export type TrackerField = (typeof trackerFields)[number];
@@ -104,6 +106,7 @@ export const emptyTrackerValues: TrackerValues = Object.freeze({
   carbs: "",
   fat: "",
   mood: "",
+  sleep_quality: "",
   note: "",
 });
 
@@ -145,4 +148,12 @@ export const moodOptions = [
   { value: 3, label: "Okay", emoji: "😐" },
   { value: 4, label: "Gut", emoji: "🙂" },
   { value: 5, label: "Super", emoji: "😄" },
+] as const;
+
+export const sleepQualityOptions = [
+  { value: 1, label: "Schlecht", emoji: "😫" },
+  { value: 2, label: "Unruhig", emoji: "😪" },
+  { value: 3, label: "Okay", emoji: "😐" },
+  { value: 4, label: "Gut", emoji: "😌" },
+  { value: 5, label: "Erholt", emoji: "😴" },
 ] as const;

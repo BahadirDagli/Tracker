@@ -367,6 +367,7 @@ export default function Home() {
   const currentWeekStart = todayKey ? getIsoWeekStart(getIsoWeekValue(todayKey)) ?? "" : "";
   const cloudNote = user && syncStatus !== "checking" && syncStatus !== "syncing" && !history.v4Ready ? MIGRATION_NOTE : undefined;
   const overdueCount = history.todos.filter((item) => isOverdue(item, todayKey)).length;
+  const sleepRatingNote = user && history.v4Ready && syncStatus !== "checking" && syncStatus !== "syncing" && !history.sleepRatingReady;
   const ticketNote = user && history.todosCloudReady && !history.ticketsCloudReady
     ? "Die Datenbank-Migration 008 fehlt noch. Status, Priorität, Labels und Tickets ohne Datum bleiben bis dahin nur auf diesem Gerät."
     : undefined;
@@ -646,6 +647,12 @@ export default function Home() {
           <div role="status" className="mb-4 flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
             <AlertTriangle size={16} className="mt-0.5 shrink-0" />
             <span>{cloudNote} Führe <code className="rounded bg-amber-500/15 px-1">supabase/migrations/004_custom_habits_mood_calendar.sql</code> im Supabase SQL-Editor aus.</span>
+          </div>
+        )}
+        {sleepRatingNote && (
+          <div role="status" className="mb-4 flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
+            <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+            <span>Die Datenbank-Migration 009 fehlt noch. Die Schlafbewertung bleibt bis dahin nur auf diesem Gerät. Führe <code className="rounded bg-amber-500/15 px-1">supabase/migrations/009_sleep_quality.sql</code> im Supabase SQL-Editor aus.</span>
           </div>
         )}
 
