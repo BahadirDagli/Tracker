@@ -11,7 +11,7 @@ import { formatIsoWeek, formatNumber, formatters, getDateKey, getIsoWeekStart, g
 import { dayProgress, type HabitHistory } from "@/lib/habit-stats";
 import { normalizeFeedUrl, TODO_TITLE_MAX, type CalendarEvent, type CalendarFeed, type TodoItem } from "@/lib/local-store";
 import { compareTickets, isOverdue, priorityMeta, ticketKey } from "@/lib/tasks";
-import { mainMetrics, moodOptions, type HabitDefinition, type TrackerValues } from "@/lib/tracker-config";
+import { mainMetrics, moodOptions, sleepQualityOptions, type HabitDefinition, type TrackerValues } from "@/lib/tracker-config";
 import { cn } from "@/lib/utils";
 
 const feedColors = ["#257de0", "#f47230", "#00b894", "#6a4ce2", "#ee7fac", "#d28e05"];
@@ -90,6 +90,7 @@ export function CalendarView({
   const selectedProgress = dayProgress(habits, history, selectedKey);
   const values = trackers[selectedKey];
   const mood = moodOptions.find((option) => String(option.value) === values?.mood);
+  const sleepQuality = sleepQualityOptions.find((option) => String(option.value) === values?.sleep_quality);
   const selectedTodos = dueTodos(selectedKey);
   const selectedWeekStart = getIsoWeekStart(getIsoWeekValue(selectedKey || todayKey)) ?? "";
   const weekTodos = todos.filter((todo) => todo.scope === "week" && todo.weekStart === selectedWeekStart).sort((first, second) => Number(first.completed) - Number(second.completed) || compareTickets(first, second));
@@ -211,7 +212,12 @@ export function CalendarView({
                     {habits.filter((habit) => (history[selectedKey] ?? []).includes(habit.id)).map((habit) => habit.name).join(", ") || "Noch nichts abgehakt"}
                   </p>
                 </div>
-                {mood && <span className="ml-auto text-2xl" title={mood.label}>{mood.emoji}</span>}
+                {(sleepQuality || mood) && (
+                  <span className="ml-auto flex shrink-0 gap-1 text-2xl">
+                    {sleepQuality && <span title={`Schlaf: ${sleepQuality.label}`}>{sleepQuality.emoji}</span>}
+                    {mood && <span title={`Tag: ${mood.label}`}>{mood.emoji}</span>}
+                  </span>
+                )}
               </div>
               <div className="grid grid-cols-3 gap-2">
                 {mainMetrics.map(({ field, label, unit, digits }) => (

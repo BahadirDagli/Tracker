@@ -3,7 +3,7 @@
 import { Activity, NotebookPen } from "lucide-react";
 import { Card, CardHeader } from "@/components/ui/card";
 import { formatNumber } from "@/lib/dates";
-import { macroMetrics, mainMetrics, moodOptions, NOTE_MAX, type NumericField, type TrackerField, type TrackerValues } from "@/lib/tracker-config";
+import { macroMetrics, mainMetrics, moodOptions, NOTE_MAX, sleepQualityOptions, type NumericField, type TrackerField, type TrackerValues } from "@/lib/tracker-config";
 import { cn } from "@/lib/utils";
 
 function toNumber(value: string | undefined) {
@@ -86,26 +86,8 @@ export function MetricsForm({
       </div>
 
       <div className="mt-2 rounded-2xl bg-surface-2 p-3">
-        <p className="mb-2 text-xs font-medium text-muted">Wie war der Tag?</p>
-        <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label="Stimmung">
-          {moodOptions.map((option) => {
-            const selected = values.mood === String(option.value);
-            return (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                aria-label={option.label}
-                onClick={() => onChange("mood", selected ? "" : String(option.value))}
-                className={cn("flex flex-col items-center gap-0.5 rounded-xl py-1.5 transition-all", selected ? "bg-surface shadow-sm ring-2 ring-forest" : "opacity-60 grayscale hover:opacity-100 hover:grayscale-0")}
-              >
-                <span className="text-2xl leading-none">{option.emoji}</span>
-                <span className="text-[10px] text-muted">{option.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        <EmojiRating label="Wie hast du geschlafen?" ariaLabel="Schlafqualität" options={sleepQualityOptions} value={values.sleep_quality} onChange={(value) => onChange("sleep_quality", value)} />
+        <EmojiRating className="mt-3" label="Wie war der Tag?" ariaLabel="Stimmung" options={moodOptions} value={values.mood} onChange={(value) => onChange("mood", value)} />
         <label className="mt-3 block">
           <span className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted"><NotebookPen size={13} />Notiz</span>
           <textarea
@@ -120,5 +102,46 @@ export function MetricsForm({
       </div>
       {footer}
     </Card>
+  );
+}
+
+function EmojiRating({
+  label,
+  ariaLabel,
+  options,
+  value,
+  onChange,
+  className,
+}: {
+  label: string;
+  ariaLabel: string;
+  options: readonly { value: number; label: string; emoji: string }[];
+  value: string;
+  onChange: (value: string) => void;
+  className?: string;
+}) {
+  return (
+    <div className={className}>
+      <p className="mb-2 text-xs font-medium text-muted">{label}</p>
+      <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label={ariaLabel}>
+        {options.map((option) => {
+          const selected = value === String(option.value);
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              aria-label={option.label}
+              onClick={() => onChange(selected ? "" : String(option.value))}
+              className={cn("flex flex-col items-center gap-0.5 rounded-xl py-1.5 transition-all", selected ? "bg-surface shadow-sm ring-2 ring-forest" : "opacity-60 grayscale hover:opacity-100 hover:grayscale-0")}
+            >
+              <span className="text-2xl leading-none">{option.emoji}</span>
+              <span className="text-[10px] text-muted">{option.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }

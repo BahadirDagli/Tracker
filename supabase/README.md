@@ -12,5 +12,6 @@ Alle Dateien in `migrations/` im Supabase **SQL Editor** in aufsteigender Reihen
 | `006_gym_categories_routines.sql` | Kategorie pro Training (Push, Pull, Legs …), Vorlagen (`gym_routines`) und Trainings-Split (`gym_settings`) |
 | `007_finger_training.sql` | Fingerboard-Einheiten (`finger_sessions`) |
 | `008_todo_tickets.sql` | Aufgaben als Tickets: Status, Priorität, Beschreibung, Labels, Ticket-Nummer und Aufgaben ohne Datum (Backlog) |
+| `009_sleep_quality.sql` | Schlafbewertung pro Tag (`sleep_quality`, 1–5) |
 
 Neue Änderungen bekommen eine neue Datei mit der nächsten Nummer, statt eine bestehende Datei zu kopieren.

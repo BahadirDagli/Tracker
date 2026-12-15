@@ -17,7 +17,7 @@ import {
   isDone,
   type HabitHistory,
 } from "@/lib/habit-stats";
-import { habitIcons, macroMetrics, mainMetrics, moodOptions, type HabitDefinition, type NumericField, type TrackerValues } from "@/lib/tracker-config";
+import { habitIcons, macroMetrics, mainMetrics, moodOptions, sleepQualityOptions, type HabitDefinition, type NumericField, type TrackerValues } from "@/lib/tracker-config";
 
 type Range = "7" | "30" | "90" | "365";
 const rangeOptions = [["7", "7 T"], ["30", "30 T"], ["90", "90 T"], ["365", "1 J"]] as const;
@@ -80,6 +80,7 @@ export function StatsView({
   const weights = valuesOf("weight");
   const weightChange = weights.length > 1 ? weights.at(-1)! - weights[0] : null;
   const moodValues = valuesOf("mood");
+  const sleepQualityValues = valuesOf("sleep_quality");
 
   return (
     <div className="grid gap-4">
@@ -195,6 +196,14 @@ export function StatsView({
             }))}
           />
         </Card>
+        {sleepQualityValues.length > 0 && (
+          <Card aria-label="Schlafqualität">
+            <CardHeader title="Schlafqualität" subtitle="1 = schlecht · 5 = erholt">
+              <p className="text-2xl">{sleepQualityOptions[Math.round(average(sleepQualityValues)!) - 1]?.emoji}</p>
+            </CardHeader>
+            <MetricChart points={points("sleep_quality")} type="bar" unit="" digits={1} average={average(sleepQualityValues)} />
+          </Card>
+        )}
         {moodValues.length > 0 && (
           <Card aria-label="Stimmung">
             <CardHeader title="Stimmung" subtitle="1 = schlecht · 5 = super">
