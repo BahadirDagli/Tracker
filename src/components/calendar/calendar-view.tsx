@@ -213,9 +213,9 @@ export function CalendarView({
                   </p>
                 </div>
                 {(sleepQuality || mood) && (
-                  <span className="ml-auto flex shrink-0 gap-1 text-2xl">
-                    {sleepQuality && <span title={`Schlaf: ${sleepQuality.label}`}>{sleepQuality.emoji}</span>}
-                    {mood && <span title={`Tag: ${mood.label}`}>{mood.emoji}</span>}
+                  <span className="ml-auto flex shrink-0 gap-2 text-forest">
+                    {sleepQuality && <sleepQuality.icon size={22} strokeWidth={1.6} aria-label={`Schlaf: ${sleepQuality.label}`}><title>{`Schlaf: ${sleepQuality.label}`}</title></sleepQuality.icon>}
+                    {mood && <mood.icon size={22} strokeWidth={1.6} aria-label={`Tag: ${mood.label}`}><title>{`Tag: ${mood.label}`}</title></mood.icon>}
                   </span>
                 )}
               </div>

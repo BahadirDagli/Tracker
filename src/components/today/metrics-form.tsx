@@ -3,7 +3,7 @@
 import { Activity, NotebookPen } from "lucide-react";
 import { Card, CardHeader } from "@/components/ui/card";
 import { formatNumber } from "@/lib/dates";
-import { macroMetrics, mainMetrics, moodOptions, NOTE_MAX, sleepQualityOptions, type NumericField, type TrackerField, type TrackerValues } from "@/lib/tracker-config";
+import { macroMetrics, mainMetrics, moodOptions, NOTE_MAX, sleepQualityOptions, type NumericField, type RatingOption, type TrackerField, type TrackerValues } from "@/lib/tracker-config";
 import { cn } from "@/lib/utils";
 
 function toNumber(value: string | undefined) {
@@ -115,7 +115,7 @@ function EmojiRating({
 }: {
   label: string;
   ariaLabel: string;
-  options: readonly { value: number; label: string; emoji: string }[];
+  options: readonly RatingOption[];
   value: string;
   onChange: (value: string) => void;
   className?: string;
@@ -134,10 +134,10 @@ function EmojiRating({
               aria-checked={selected}
               aria-label={option.label}
               onClick={() => onChange(selected ? "" : String(option.value))}
-              className={cn("flex flex-col items-center gap-0.5 rounded-xl py-1.5 transition-all", selected ? "bg-surface shadow-sm ring-2 ring-forest" : "opacity-60 grayscale hover:opacity-100 hover:grayscale-0")}
+              className={cn("flex flex-col items-center gap-1 rounded-xl py-2 transition-all", selected ? "bg-surface text-forest shadow-sm ring-2 ring-forest" : "text-muted hover:bg-surface/60 hover:text-ink")}
             >
-              <span className="text-2xl leading-none">{option.emoji}</span>
-              <span className="text-[10px] text-muted">{option.label}</span>
+              <option.icon size={22} strokeWidth={1.6} aria-hidden="true" />
+              <span className={cn("text-[10px]", selected ? "font-medium" : "")}>{option.label}</span>
             </button>
           );
         })}
