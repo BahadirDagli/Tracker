@@ -26,7 +26,9 @@ import {
   type CalendarEvent,
   type CalendarFeed,
   type TodoItem,
+  type TodoPriority,
   type TodoScope,
+  type TodoStatus,
 } from "@/lib/local-store";
 import {
   defaultHabits,
@@ -84,10 +86,22 @@ type CloudTodoRow = {
   is_completed: boolean;
   created_at: string;
   deleted_at: string | null;
+  // Added by migration 008 (ticket fields).
+  number?: number | null;
+  description?: string | null;
+  status?: TodoStatus;
+  priority?: TodoPriority;
+  labels?: string[] | null;
+  updated_at?: string | null;
 };
+
+const TODO_COLUMNS = "id, title, scope, due_date, week_start, is_completed, created_at, deleted_at";
+const TICKET_COLUMNS = `${TODO_COLUMNS}, number, description, status, priority, labels, updated_at`;
 
 let activeCloudUserId: string | null = null;
 let cloudTodosReady = false;
+/** True once migration 008 (ticket fields: status, priority, labels …) is in the database. */
+let cloudTicketsReady = false;
 /** True once migration 004 (custom habits, mood/notes, appointments) is in the database. */
 let cloudV4Ready = false;
 let cloudWriteQueue: Promise<void> = Promise.resolve();
@@ -105,6 +119,10 @@ export function isCloudTodosReady() {
   return cloudTodosReady;
 }
 
+export function isCloudTicketsReady() {
+  return cloudTicketsReady;
+}
+
 export function isCloudV4Ready() {
   return cloudV4Ready;
 }
@@ -117,6 +135,7 @@ export function waitForCloudWrites() {
 
 export function clearLocalCloudCopy() {
   cloudTodosReady = false;
+  cloudTicketsReady = false;
   cloudV4Ready = false;
   clearLocalHistories();
 }
@@ -199,8 +218,13 @@ function makeCloudEntry(userId: string, dateKey: string) {
   };
 }
 
+/** Without migration 008 the database only knows day and week todos. */
+function canStoreTodoInCloud(item: TodoItem) {
+  return cloudTicketsReady || item.scope !== "none";
+}
+
 function makeCloudTodo(userId: string, item: TodoItem) {
-  return {
+  const base = {
     id: item.id,
     user_id: userId,
     title: item.title,
@@ -211,9 +235,22 @@ function makeCloudTodo(userId: string, item: TodoItem) {
     created_at: item.createdAt || new Date().toISOString(),
     deleted_at: null,
   };
+  if (!cloudTicketsReady) return base;
+  return {
+    ...base,
+    number: item.number || null,
+    description: item.description || null,
+    status: item.status,
+    priority: item.priority,
+    labels: item.labels,
+    updated_at: item.updatedAt || new Date().toISOString(),
+  };
 }
 
-function fromCloudTodo(row: CloudTodoRow) {
+/** `local` fills in ticket fields that an older database does not store. */
+function fromCloudTodo(row: CloudTodoRow, local?: TodoItem) {
+  const keepLocal = !cloudTicketsReady && local;
+  const localStatusFits = keepLocal && (local.status === "done") === row.is_completed;
   return normalizeTodos([{
     id: row.id,
     title: row.title,
@@ -222,6 +259,12 @@ function fromCloudTodo(row: CloudTodoRow) {
     weekStart: row.week_start,
     completed: row.is_completed,
     createdAt: row.created_at,
+    number: row.number ?? (keepLocal ? local.number : undefined),
+    description: row.description ?? (keepLocal ? local.description : ""),
+    status: row.status ?? (localStatusFits ? local.status : undefined),
+    priority: row.priority ?? (keepLocal ? local.priority : 0),
+    labels: row.labels ?? (keepLocal ? local.labels : []),
+    updatedAt: row.updated_at ?? (keepLocal ? local.updatedAt : row.created_at),
   }])[0];
 }
 
@@ -479,11 +522,17 @@ async function loadAndMigrateCloudFeeds(userId: string, signal: AbortSignal, inc
 async function loadAndMigrateCloudTodos(userId: string, signal: AbortSignal, includeLocal: boolean) {
   if (!supabase) return [];
   const localTodos = includeLocal ? getStoredTodos() : [];
-  const { data, error } = await supabase
+  const query = (columns: string) => supabase!
     .from("todos")
-    .select("id, title, scope, due_date, week_start, is_completed, created_at, deleted_at")
+    .select(columns)
     .order("created_at", { ascending: true })
     .abortSignal(signal);
+  let { data, error } = await query(TICKET_COLUMNS);
+  cloudTicketsReady = !error;
+  if (error && isMissingSchema(error) && error.code !== "42P01" && error.code !== "PGRST205") {
+    // The table exists, but migration 008 is missing: fall back to the old columns.
+    ({ data, error } = await query(TODO_COLUMNS));
+  }
   if (error) {
     // The todos table is optional; without it todos stay local.
     if (error.code === "42P01" || error.code === "PGRST205") {
@@ -511,22 +560,24 @@ async function loadAndMigrateCloudTodos(userId: string, signal: AbortSignal, inc
   const remoteIds = new Set(remoteRows.map((row) => row.id));
   const deletedIds = new Set([...remoteRows.filter((row) => row.deleted_at).map((row) => row.id), ...pendingDeletes]);
 
+  const localById = new Map(localTodos.map((item) => [item.id, item]));
   for (const row of remoteRows) {
     if (row.deleted_at) continue;
-    const item = fromCloudTodo(row);
+    const item = fromCloudTodo(row, localById.get(row.id));
     if (item) merged.set(item.id, item);
   }
   const localOnlyTodos = localTodos.filter((item) => !remoteIds.has(item.id) && !deletedIds.has(item.id));
   localOnlyTodos.forEach((item) => merged.set(item.id, item));
 
-  if (localOnlyTodos.length) {
+  const uploadable = localOnlyTodos.filter(canStoreTodoInCloud);
+  if (uploadable.length) {
     const { error: uploadError } = await supabase
       .from("todos")
-      .upsert(localOnlyTodos.map((item) => makeCloudTodo(userId, item)), { onConflict: "id" })
+      .upsert(uploadable.map((item) => makeCloudTodo(userId, item)), { onConflict: "id" })
       .abortSignal(signal);
     if (uploadError) throw uploadError;
   }
-  return [...merged.values()].sort((first, second) => first.createdAt.localeCompare(second.createdAt));
+  return normalizeTodos([...merged.values()].sort((first, second) => first.createdAt.localeCompare(second.createdAt)));
 }
 
 /* ------------------------------------------------------------------ */
@@ -640,6 +691,7 @@ export function syncCloudDay(dateKey: string): Promise<void> {
 }
 
 export function syncCloudTodo(item: TodoItem) {
+  if (!canStoreTodoInCloud(item)) return Promise.resolve();
   return enqueueCloudWrite({ requiresTodos: true }, async (client, userId) => {
     const { error } = await client.from("todos").upsert(makeCloudTodo(userId, item), { onConflict: "id" });
     if (error) throw error;
@@ -715,6 +767,7 @@ export type HistorySnapshot = {
   trackers: Record<string, TrackerValues>;
   todos: TodoItem[];
   todosCloudReady: boolean;
+  ticketsCloudReady: boolean;
   habitDefinitions: HabitDefinition[];
   events: CalendarEvent[];
   feeds: CalendarFeed[];
@@ -722,7 +775,7 @@ export type HistorySnapshot = {
 };
 
 export const emptyHistorySnapshot = JSON.stringify({
-  habits: {}, trackers: {}, todos: [], todosCloudReady: false, habitDefinitions: [], events: [], feeds: [], v4Ready: false,
+  habits: {}, trackers: {}, todos: [], todosCloudReady: false, ticketsCloudReady: false, habitDefinitions: [], events: [], feeds: [], v4Ready: false,
 } satisfies HistorySnapshot);
 
 export function getHistorySnapshot() {
@@ -731,6 +784,7 @@ export function getHistorySnapshot() {
     trackers: getStoredTrackerDays(),
     todos: getStoredTodos(),
     todosCloudReady: cloudTodosReady,
+    ticketsCloudReady: cloudTicketsReady,
     habitDefinitions: getStoredHabitDefinitions(),
     events: getStoredEvents(),
     feeds: getStoredFeeds(),

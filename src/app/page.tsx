@@ -10,7 +10,7 @@ import { FingerView } from "@/components/finger/finger-view";
 import { GymProgressView } from "@/components/gym/gym-progress-view";
 import { GymView } from "@/components/gym/gym-view";
 import { StatsView } from "@/components/stats/stats-view";
-import { TodoListCard } from "@/components/tasks/todo-list-card";
+import { TasksView } from "@/components/tasks/tasks-view";
 import { Card, CardHeader } from "@/components/ui/card";
 import { DayNavigator } from "@/components/today/day-navigator";
 import { HabitList } from "@/components/today/habit-list";
@@ -70,6 +70,7 @@ import {
   type FingerSnapshot,
 } from "@/lib/finger";
 import { dayProgress } from "@/lib/habit-stats";
+import { isOverdue } from "@/lib/tasks";
 import {
   getStoredDays,
   getStoredEvents,
@@ -363,10 +364,13 @@ export default function Home() {
   const trackerValues = history.trackers[activeDayKey] ?? emptyTrackerValues;
   const currentWeekStart = todayKey ? getIsoWeekStart(getIsoWeekValue(todayKey)) ?? "" : "";
   const cloudNote = user && syncStatus !== "checking" && syncStatus !== "syncing" && !history.v4Ready ? MIGRATION_NOTE : undefined;
-  const overdueCount = history.todos.filter((item) => !item.completed && (
-    (item.scope === "day" && item.dateKey !== null && item.dateKey < todayKey)
-    || (item.scope === "week" && item.weekStart !== null && item.weekStart < currentWeekStart)
-  )).length;
+  const overdueCount = history.todos.filter((item) => isOverdue(item, todayKey)).length;
+  const ticketNote = user && history.todosCloudReady && !history.ticketsCloudReady
+    ? "Die Datenbank-Migration 008 fehlt noch. Status, Priorität, Labels und Tickets ohne Datum bleiben bis dahin nur auf diesem Gerät."
+    : undefined;
+  const todoStorageLabel = history.todosCloudReady
+    ? "Geräteübergreifend synchronisiert"
+    : user ? "Lokal gespeichert · Cloud-Setup fehlt" : supabaseConfigured ? "Lokal gespeichert · Anmeldung zum Synchronisieren" : "Lokal auf diesem Gerät gespeichert";
   const dayTodos = history.todos.filter((item) => item.scope === "day" && item.dateKey === activeDayKey);
 
   /** Latest value before the active day, per metric, as an input hint. */
@@ -450,27 +454,26 @@ export default function Home() {
     added.forEach((feed) => watchCloudWrite(syncCloudFeed(feed)));
   }
 
-  function addTodo(item: TodoItem) {
-    saveTodos([...getStoredTodos(), item]);
-    watchCloudWrite(syncCloudTodo(item));
+  /** Creates or updates a ticket. */
+  function saveTodo(item: TodoItem) {
+    const stored = getStoredTodos();
+    const exists = stored.some((current) => current.id === item.id);
+    saveTodos(exists ? stored.map((current) => current.id === item.id ? item : current) : [...stored, item]);
+    // Saving assigns the ticket number, so sync the stored copy.
+    const savedItem = getStoredTodos().find((current) => current.id === item.id);
+    if (savedItem) watchCloudWrite(syncCloudTodo(savedItem));
   }
 
   function toggleTodo(id: string) {
-    const updatedTodos = getStoredTodos().map((item) => item.id === id ? { ...item, completed: !item.completed } : item);
-    saveTodos(updatedTodos);
-    const updatedItem = updatedTodos.find((item) => item.id === id);
-    if (updatedItem) watchCloudWrite(syncCloudTodo(updatedItem));
+    const item = getStoredTodos().find((current) => current.id === id);
+    if (!item) return;
+    const status = item.completed ? "todo" : "done";
+    saveTodo({ ...item, status, completed: status === "done", updatedAt: new Date().toISOString() });
   }
 
   function deleteTodo(id: string) {
     saveTodos(getStoredTodos().filter((item) => item.id !== id));
     watchCloudWrite(removeCloudTodo(id));
-  }
-
-  function rescheduleTodo(item: TodoItem) {
-    const updatedItem = item.scope === "day" ? { ...item, dateKey: todayKey } : { ...item, weekStart: currentWeekStart };
-    saveTodos(getStoredTodos().map((current) => current.id === item.id ? updatedItem : current));
-    watchCloudWrite(syncCloudTodo(updatedItem));
   }
 
   function saveGymWorkout(workout: GymWorkout, immediate = false) {
@@ -742,6 +745,9 @@ export default function Home() {
             history={history.habits}
             trackers={history.trackers}
             todos={history.todos}
+            onToggleTodo={toggleTodo}
+            onAddTodo={saveTodo}
+            onOpenTasks={() => changeView("tasks")}
             agenda={agenda.byDay}
             agendaErrors={agenda.errors}
             agendaLoading={agenda.loading}
@@ -756,26 +762,20 @@ export default function Home() {
         )}
 
         {view === "tasks" && (
-          <div className="grid gap-4">
-            <div>
-              <h1 className="text-2xl font-semibold tracking-tight text-ink">Aufgaben</h1>
-              <p className="text-sm text-muted">Für einen Tag oder die ganze Woche</p>
-            </div>
-            <TodoListCard
-              todos={history.todos}
-              selectedDayKey={activeDayKey}
-              onSelectDay={(key) => changeDay(key)}
-              onAdd={addTodo}
-              onToggle={toggleTodo}
-              onDelete={deleteTodo}
-              onReschedule={rescheduleTodo}
-              cloudReady={history.todosCloudReady}
-              cloudConfigured={supabaseConfigured}
-              signedIn={Boolean(user)}
-              todayKey={todayKey}
-              currentWeekStart={currentWeekStart}
-            />
-          </div>
+          <TasksView
+            todos={history.todos}
+            todayKey={todayKey}
+            currentWeekStart={currentWeekStart}
+            storageLabel={todoStorageLabel}
+            migrationNote={ticketNote && (
+              <div role="status" className="flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
+                <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+                <span>{ticketNote} Führe <code className="rounded bg-amber-500/15 px-1">supabase/migrations/008_todo_tickets.sql</code> im Supabase SQL-Editor aus.</span>
+              </div>
+            )}
+            onSave={saveTodo}
+            onDelete={deleteTodo}
+          />
         )}
       </main>
 
