@@ -3,18 +3,27 @@ import {
   BedDouble,
   BookOpen,
   Brain,
+  CloudDrizzle,
+  CloudLightning,
+  CloudMoon,
   Coffee,
   Droplets,
   Dumbbell,
   Footprints,
+  Frown,
+  Annoyed,
   Hand,
   Heart,
+  Laugh,
   Leaf,
+  Meh,
   Moon,
+  MoonStar,
   Music,
   PenLine,
   Pill,
   Smartphone,
+  Smile,
   Sparkles,
   Sun,
   Target,
@@ -142,18 +151,20 @@ export const macroMetrics = [
 
 export type MacroField = (typeof macroMetrics)[number]["field"];
 
-export const moodOptions = [
-  { value: 1, label: "Schlecht", emoji: "😞" },
-  { value: 2, label: "Mäßig", emoji: "😕" },
-  { value: 3, label: "Okay", emoji: "😐" },
-  { value: 4, label: "Gut", emoji: "🙂" },
-  { value: 5, label: "Super", emoji: "😄" },
-] as const;
+export type RatingOption = { value: number; label: string; icon: LucideIcon };
 
-export const sleepQualityOptions = [
-  { value: 1, label: "Schlecht", emoji: "😫" },
-  { value: 2, label: "Unruhig", emoji: "😪" },
-  { value: 3, label: "Okay", emoji: "😐" },
-  { value: 4, label: "Gut", emoji: "😌" },
-  { value: 5, label: "Erholt", emoji: "😴" },
-] as const;
+export const moodOptions: readonly RatingOption[] = [
+  { value: 1, label: "Schlecht", icon: Frown },
+  { value: 2, label: "Mäßig", icon: Annoyed },
+  { value: 3, label: "Okay", icon: Meh },
+  { value: 4, label: "Gut", icon: Smile },
+  { value: 5, label: "Super", icon: Laugh },
+];
+
+export const sleepQualityOptions: readonly RatingOption[] = [
+  { value: 1, label: "Schlecht", icon: CloudLightning },
+  { value: 2, label: "Unruhig", icon: CloudDrizzle },
+  { value: 3, label: "Okay", icon: CloudMoon },
+  { value: 4, label: "Gut", icon: Moon },
+  { value: 5, label: "Erholt", icon: MoonStar },
+];
