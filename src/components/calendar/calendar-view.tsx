@@ -114,8 +114,8 @@ export function CalendarView({
         </p>
       )}
 
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <Card aria-labelledby="month-heading" className="p-3 sm:p-5">
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <Card aria-labelledby="month-heading" className="min-w-0 p-2 sm:p-5">
           <div className="mb-3 flex items-center justify-between gap-2">
             <button type="button" onClick={() => changeMonth(-1)} aria-label="Vorheriger Monat" className="grid size-10 place-items-center rounded-full hover:bg-surface-2"><ChevronLeft size={20} /></button>
             <div className="text-center">
@@ -127,7 +127,7 @@ export function CalendarView({
             <button type="button" onClick={() => changeMonth(1)} aria-label="Nächster Monat" className="grid size-10 place-items-center rounded-full hover:bg-surface-2"><ChevronRight size={20} /></button>
           </div>
 
-          <div className="grid grid-cols-7 gap-1">
+          <div className="grid grid-cols-[repeat(7,minmax(0,1fr))] gap-0.5 sm:gap-1">
             {["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((day) => (
               <span key={day} className="pb-1 text-center text-[11px] font-semibold uppercase tracking-wide text-muted">{day}</span>
             ))}
@@ -150,7 +150,7 @@ export function CalendarView({
                   aria-pressed={isSelected}
                   aria-label={`${formatters.weekdayFullDate.format(date)}${progress ? `, ${progress.done} von ${progress.total} Habits` : ""}${items.length ? `, ${items.length} Termine` : ""}${openTodoCount ? `, ${openTodoCount} Aufgaben fällig` : ""}`}
                   className={cn(
-                    "relative flex min-h-14 flex-col items-stretch rounded-xl border p-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest sm:min-h-24 sm:p-1.5",
+                    "relative flex min-h-14 min-w-0 flex-col items-stretch overflow-hidden rounded-lg border p-1 text-left sm:rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest sm:min-h-24 sm:p-1.5",
                     isSelected ? "border-forest ring-1 ring-forest" : "border-transparent hover:border-line",
                     !inMonth && "opacity-40",
                   )}
@@ -166,8 +166,8 @@ export function CalendarView({
                   </span>
                   <span className="mt-1 hidden min-w-0 flex-col gap-0.5 sm:flex">
                     {items.slice(0, dayTodos.length ? 1 : 2).map((item) => (
-                      <span key={item.key} className="truncate rounded px-1 py-px text-[10px] font-medium text-ink" style={{ background: `color-mix(in oklab, ${item.color} 20%, var(--surface))` }}>
-                        {!item.allDay && item.sortTime && <span className="tabular-nums text-muted">{item.sortTime} </span>}{item.title}
+                      <span key={item.key} title={`${item.allDay ? "" : `${item.sortTime} `}${item.title}`} className="line-clamp-2 hyphens-auto break-words rounded border-l-2 px-1 py-px text-[10px] font-medium leading-tight text-ink" style={{ borderColor: item.color, background: `color-mix(in oklab, ${item.color} 18%, var(--surface))` }}>
+                        {item.title}
                       </span>
                     ))}
                     {dayTodos.slice(0, items.length ? 1 : 2).map((todo) => (
@@ -194,7 +194,7 @@ export function CalendarView({
           </p>
         </Card>
 
-        <Card aria-labelledby="day-detail-heading" className="lg:sticky lg:top-6">
+        <Card aria-labelledby="day-detail-heading" className="min-w-0 xl:sticky xl:top-6">
           <CardHeader id="day-detail-heading" title={formatters.weekdayDayMonth.format(selected)} subtitle={selectedKey === todayKey ? "Heute" : formatters.weekdayFullDate.format(selected)}>
             {selectedKey <= todayKey && (
               <Button variant="primary" size="sm" className="gap-1.5" onClick={() => onEditDay(selectedKey)}><Pencil size={13} />Bearbeiten</Button>
@@ -335,6 +335,7 @@ function FeedManager({
           <ul className="mt-2 grid list-disc gap-1 pl-4">
             <li><b>Google:</b> calendar.google.com → Einstellungen → Kalender wählen → „Privatadresse im iCal-Format“.</li>
             <li><b>Apple / iCloud:</b> Kalender-App → Kalender teilen → „Öffentlicher Kalender“ → Link kopieren (webcal://…).</li>
+            <li><b>Rapla (DHBW):</b> Den Stundenplan-Link aus dem Browser einfügen (rapla.dhbw.de/rapla/calendar?…). Er wird automatisch in den iCal-Link umgewandelt.</li>
             <li><b>Outlook:</b> outlook.com → Einstellungen → Kalender → Freigegebene Kalender → „Kalender veröffentlichen“ → ICS-Link.</li>
           </ul>
         </details>
