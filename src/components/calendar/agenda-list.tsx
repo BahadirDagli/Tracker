@@ -51,15 +51,15 @@ export function AgendaList({
     <div>
       {items.length === 0 && !adding && <p className={cn("text-sm text-muted", compact ? "py-1" : "py-3")}>{emptyText}</p>}
       {items.length > 0 && (
-        <ul className="grid gap-1.5">
+        <ul className="grid grid-cols-1 gap-1.5">
           {items.map((item) => (
-            <li key={item.key} className="flex items-start gap-3 rounded-2xl bg-surface-2 px-3 py-2.5">
-              <span className="mt-1 h-8 w-1 shrink-0 rounded-full" style={{ background: item.color }} aria-hidden="true" />
+            <li key={item.key} className="flex min-w-0 items-start gap-3 rounded-2xl bg-surface-2 px-3 py-2.5">
+              <span className="mt-0.5 w-1 shrink-0 self-stretch rounded-full" style={{ background: item.color }} aria-hidden="true" />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold text-ink">{item.title}</span>
-                <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted">
+                <span className="line-clamp-2 break-words text-sm font-semibold leading-snug text-ink">{item.title}</span>
+                <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted">
                   <span className="tabular-nums">{item.timeLabel}</span>
-                  {item.location && <span className="inline-flex min-w-0 items-center gap-0.5 truncate"><MapPin size={11} />{item.location}</span>}
+                  {item.location && <span className="inline-flex min-w-0 max-w-full items-center gap-0.5"><MapPin size={11} className="shrink-0" /><span className="truncate">{item.location}</span></span>}
                   {item.source === "feed" && <span className="truncate">· {item.sourceName}</span>}
                 </span>
               </span>
