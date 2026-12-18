@@ -97,7 +97,7 @@ function PickerBody({
 }) {
   const [query, setQuery] = useState("");
   const suggestedKeyword = transaction ? merchantKeyword(transaction.counterparty, transaction.purpose) : "";
-  const hasRule = Boolean(transaction && categorize(rules, transaction.counterparty, transaction.purpose));
+  const hasRule = Boolean(transaction && categorize(rules, [transaction.counterparty, transaction.purpose]));
   const [remember, setRemember] = useState(Boolean(suggestedKeyword) && !hasRule);
   const [keyword, setKeyword] = useState(suggestedKeyword);
   const showRule = offerRule && Boolean(transaction) && Boolean(suggestedKeyword);
@@ -152,7 +152,10 @@ function PickerBody({
 
       {groups.map((group) => (
         <section key={group.kind}>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">{group.label}</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
+            {group.label}
+            {groupHint(group.kind, transaction?.amountCents ?? null) && <span className="ml-2 font-normal normal-case tracking-normal">{groupHint(group.kind, transaction?.amountCents ?? null)}</span>}
+          </h3>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {group.list.map((category) => {
               const selected = category.id === selectedId;
@@ -209,4 +212,10 @@ function PickerBody({
       )}
     </div>
   );
+}
+
+function groupHint(kind: string, amountCents: number | null) {
+  if (kind === "transfer") return "Geld zwischen eigenen Konten, z. B. aufs Tagesgeld, Depot oder zu PayPal";
+  if (kind === "income" && amountCents !== null && amountCents < 0) return "Nur für Geldeingänge, das hier ist eine Ausgabe";
+  return null;
 }
