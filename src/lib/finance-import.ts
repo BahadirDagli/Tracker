@@ -3,7 +3,7 @@
  * "CSV-CAMT V8" and "CSV-MT940"; columns are found by their header names, so exports of other
  * banks (DKB, ING, Volksbank, N26) usually work as well.
  */
-import { categorize, type FinanceRule, type FinanceTransaction } from "@/lib/finance";
+import { categorize, type FinanceCategory, type FinanceRule, type FinanceTransaction } from "@/lib/finance";
 
 export type ParsedBooking = {
   dateKey: string;
@@ -161,7 +161,7 @@ function hash(value: string) {
  * Marks bookings that are already saved for the account. Identical bookings on
  * the same day (two coffees for 3,20 €) get a running number, so both are kept.
  */
-export function buildImportPreview(text: string, accountId: string, existing: FinanceTransaction[], rules: FinanceRule[]): ImportPreview {
+export function buildImportPreview(text: string, accountId: string, existing: FinanceTransaction[], rules: FinanceRule[], categories: FinanceCategory[]): ImportPreview {
   const parsed = parseBankCsv(text);
   const known = new Set(existing.filter((transaction) => transaction.accountId === accountId && transaction.importHash).map((transaction) => transaction.importHash));
   const seen = new Map<string, number>();
@@ -174,7 +174,7 @@ export function buildImportPreview(text: string, accountId: string, existing: Fi
       ...booking,
       importHash,
       duplicate: known.has(importHash),
-      categoryId: categorize(rules, booking.counterparty, booking.purpose, booking.bookingText),
+      categoryId: categorize(rules, [booking.counterparty, booking.purpose, booking.bookingText], { amountCents: booking.amountCents, categories }),
     };
   });
   return { bookings, skippedPending: parsed.skippedPending, invalidRows: parsed.invalidRows, error: parsed.error };

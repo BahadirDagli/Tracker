@@ -628,10 +628,17 @@ export function merchantKeyword(counterparty: string, purpose: string) {
   return words.join(" ").slice(0, 40);
 }
 
-export function categorize(rules: FinanceRule[], ...texts: string[]): string | null {
+/**
+ * Category of the first matching rule. With the booking's amount and the
+ * categories, rules for income categories are skipped for money going out,
+ * so a transfer to yourself never ends up as "Gehalt".
+ */
+export function categorize(rules: FinanceRule[], texts: string[], context?: { amountCents: number; categories: FinanceCategory[] }): string | null {
   const haystack = texts.join(" ").toLowerCase();
+  const kinds = context ? new Map(context.categories.map((category) => [category.id, category.kind])) : null;
   const sorted = [...rules].sort((first, second) => first.order - second.order);
   for (const rule of sorted) {
+    if (kinds && context!.amountCents < 0 && kinds.get(rule.categoryId) === "income") continue;
     const words = rule.pattern.toLowerCase().split("|").map((word) => word.trim()).filter(Boolean);
     if (words.some((word) => haystack.includes(word))) return rule.categoryId;
   }
@@ -657,12 +664,12 @@ export function monthSummary(transactions: FinanceTransaction[], categories: Fin
     if (!transaction.dateKey.startsWith(monthKey)) continue;
     const kind = transaction.categoryId ? kinds.get(transaction.categoryId) : undefined;
     if (kind === "transfer") continue;
-    if (kind === "saving") saving -= transaction.amountCents;
-    else if (kind === "income" || (!kind && transaction.amountCents > 0)) income += transaction.amountCents;
-    else expenses -= transaction.amountCents;
-    if (kind !== "income" && kind !== "saving" && !(!kind && transaction.amountCents > 0)) {
-      byCategory.set(transaction.categoryId, (byCategory.get(transaction.categoryId) ?? 0) - transaction.amountCents);
-    }
+    if (kind === "saving") { saving -= transaction.amountCents; continue; }
+    // Money in counts as income unless it is a refund in an expense category.
+    // Money out is always spending, even when it was filed under an income category.
+    if (transaction.amountCents > 0 && kind !== "expense") { income += transaction.amountCents; continue; }
+    expenses -= transaction.amountCents;
+    byCategory.set(transaction.categoryId, (byCategory.get(transaction.categoryId) ?? 0) - transaction.amountCents);
   }
   const net = income - expenses;
   return { income, expenses, saving, net, savingsRate: income > 0 ? net / income : null, byCategory };

@@ -119,7 +119,12 @@ function Overview({
         <StatTile label="Vermögen" value={formatEuro(netWorth, true)} tone="accent" icon={<Landmark size={13} />} caption={`${accounts.length} ${accounts.length === 1 ? "Konto" : "Konten"} heute`} />
         <StatTile label="Einnahmen" value={formatEuro(summary.income, true)} caption={monthLabel(monthKey)} />
         <StatTile label="Ausgaben" value={formatEuro(summary.expenses, true)} caption={summary.saving ? `+ ${formatEuro(summary.saving, true)} gespart` : monthLabel(monthKey)} />
-        <StatTile label="Sparquote" value={summary.savingsRate === null ? "—" : `${Math.round(summary.savingsRate * 100)}`} unit={summary.savingsRate === null ? undefined : "%"} caption={`${formatEuro(summary.net, true)} übrig`} />
+        <StatTile
+          label="Sparquote"
+          value={summary.savingsRate === null || summary.savingsRate < -1 ? "—" : `${Math.round(summary.savingsRate * 100)}`}
+          unit={summary.savingsRate === null || summary.savingsRate < -1 ? undefined : "%"}
+          caption={summary.net >= 0 ? `${formatEuro(summary.net, true)} übrig` : `${formatEuro(-summary.net, true)} mehr ausgegeben`}
+        />
       </div>
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">

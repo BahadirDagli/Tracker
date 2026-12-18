@@ -86,7 +86,7 @@ export function TransactionsPanel({
       const rule = rememberRule(finance.rule, choice.rulePattern, choice.categoryId);
       onWrite(saveFinanceItem("rule", rule));
       for (const other of finance.transactions) {
-        if (other.id !== transaction.id && !other.categoryId && categorize([rule], other.counterparty, other.purpose)) changes.push({ ...other, categoryId: choice.categoryId });
+        if (other.id !== transaction.id && !other.categoryId && categorize([rule], [other.counterparty, other.purpose], { amountCents: other.amountCents, categories: finance.category })) changes.push({ ...other, categoryId: choice.categoryId });
       }
       setNotice(changes.length > 1 ? `Regel „${rule.pattern}“ gespeichert. ${changes.length === 2 ? "Eine weitere Buchung wurde" : `${changes.length - 1} weitere Buchungen wurden`} mit zugeordnet.` : `Regel „${rule.pattern}“ gespeichert.`);
     }
@@ -96,7 +96,7 @@ export function TransactionsPanel({
   function applyRules() {
     const changed = finance.transactions.flatMap((transaction) => {
       if (transaction.categoryId) return [];
-      const categoryId = categorize(finance.rule, transaction.counterparty, transaction.purpose);
+      const categoryId = categorize(finance.rule, [transaction.counterparty, transaction.purpose], { amountCents: transaction.amountCents, categories: finance.category });
       return categoryId ? [{ ...transaction, categoryId }] : [];
     });
     if (changed.length) onWrite(saveTransactions(changed));
@@ -266,7 +266,7 @@ function TransactionForm({ transaction, finance, todayKey, onDone, onWrite }: { 
       const rule = rememberRule(finance.rule, keyword, categoryId);
       onWrite(saveFinanceItem("rule", rule));
       for (const other of finance.transactions) {
-        if (other.id !== next.id && !other.categoryId && categorize([rule], other.counterparty, other.purpose)) changes.push({ ...other, categoryId });
+        if (other.id !== next.id && !other.categoryId && categorize([rule], [other.counterparty, other.purpose], { amountCents: other.amountCents, categories: finance.category })) changes.push({ ...other, categoryId });
       }
     }
     onWrite(saveTransactions(changes));
@@ -335,7 +335,7 @@ function ImportSheet({ open, finance, onClose, onWrite, onImported }: { open: bo
   const [fileName, setFileName] = useState("");
   const selectedAccount = accounts.find((account) => account.id === accountId) ?? accounts[0];
   const selectedId = selectedAccount?.id ?? "";
-  const preview: ImportPreview | null = fileText !== null && selectedId ? buildImportPreview(fileText, selectedId, finance.transactions, finance.rule) : null;
+  const preview: ImportPreview | null = fileText !== null && selectedId ? buildImportPreview(fileText, selectedId, finance.transactions, finance.rule, finance.category) : null;
   const fresh = preview?.bookings.filter((booking) => !booking.duplicate) ?? [];
 
   function close() {
