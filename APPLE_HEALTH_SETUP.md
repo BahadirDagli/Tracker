@@ -35,3 +35,9 @@ Fehlende oder leere Werte zählen als 0. Sind alle vier 0, wird nichts überschr
 3. **Automation → Tageszeit** (z. B. 08:00, täglich) → Kurzbefehl ausführen, **Sofort ausführen** aktivieren.
 
 Für den heutigen Zwischenstand den Kurzbefehl ohne „−1 Tage“ duplizieren und bei Bedarf manuell starten; ein neuer Lauf überschreibt die Werte des Tages.
+
+## Fehlersuche
+- `https://trackerstats-teal.vercel.app/api/health/nutrition` in Safari öffnen. `"configured":true` heißt: Route und Vercel-Variablen sind da. `false` heißt: Variable fehlt oder es wurde nach dem Ändern nicht neu deployt.
+- „Die Netzwerkverbindung wurde unterbrochen“: Der Server hat gar nicht geantwortet, das liegt fast immer am Header-Wert. Den Token neu eintippen bzw. einfügen, ohne Leerzeichen am Ende und ohne Zeilenumbruch; das Wort `Bearer`, ein Leerzeichen, dann der Token. Header-Name genau `Authorization`. Ohne Authorization-Header muss die Antwort „Nicht autorisiert.“ lauten.
+- Ein VPN, iCloud Privat-Relay oder ein Werbeblocker-/DNS-Profil kann `vercel.app` ebenfalls blockieren.
+- „Datum ist ungültig.“: Im Feld `date` muss die Variable aus **Datum formatieren** (`yyyy-MM-dd`) stehen, nicht das Datum selbst.
