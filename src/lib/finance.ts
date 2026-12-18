@@ -46,6 +46,8 @@ export type FinanceCategory = {
   name: string;
   kind: CategoryKind;
   color: string;
+  /** Income categories: money arriving on or after this day of the month counts for the next month. */
+  shiftFromDay: number | null;
   archived: boolean;
   updatedAt: string;
 };
@@ -107,6 +109,8 @@ export type FinanceTransaction = {
   categoryId: string | null;
   note: string;
   importHash: string | null;
+  /** "YYYY-MM" when the booking counts for another month than its date, e.g. salary paid early. */
+  budgetMonth: string | null;
   updatedAt: string;
 };
 
@@ -156,7 +160,8 @@ const normalizers: { [K in ItemKind]: (entry: Record<string, unknown>) => Financ
   category: (entry) => {
     const name = text(entry.name, 40);
     if (!id(entry.id) || !name) return null;
-    return { id: id(entry.id), name, kind: oneOf(entry.kind, categoryKinds, "expense"), color: color(entry.color), archived: entry.archived === true, updatedAt: stamp(entry.updatedAt) };
+    return { id: id(entry.id), name, kind: oneOf(entry.kind, categoryKinds, "expense"), color: color(entry.color),
+      shiftFromDay: typeof entry.shiftFromDay === "number" && Number.isInteger(entry.shiftFromDay) && entry.shiftFromDay >= 1 && entry.shiftFromDay <= 31 ? entry.shiftFromDay : null, archived: entry.archived === true, updatedAt: stamp(entry.updatedAt) };
   },
   rule: (entry) => {
     const pattern = text(entry.pattern, 300);
@@ -205,6 +210,7 @@ function normalizeTransaction(entry: Record<string, unknown>): FinanceTransactio
     categoryId: id(entry.categoryId) || null,
     note: text(entry.note, 500),
     importHash: typeof entry.importHash === "string" && entry.importHash ? entry.importHash.slice(0, 128) : null,
+    budgetMonth: typeof entry.budgetMonth === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(entry.budgetMonth) ? entry.budgetMonth : null,
     updatedAt: stamp(entry.updatedAt),
   };
 }
@@ -312,10 +318,10 @@ export function clearFinanceLocal() {
 type ItemRow = { kind: ItemKind; id: string; data: Record<string, unknown>; updated_at: string; deleted_at: string | null };
 type TransactionRow = {
   id: string; account_id: string; booked_on: string; amount_cents: number | string; counterparty: string; purpose: string;
-  category_id: string | null; note: string; import_hash: string | null; updated_at: string; deleted_at: string | null;
+  category_id: string | null; note: string; import_hash: string | null; budget_month?: string | null; updated_at: string; deleted_at: string | null;
 };
 
-const TRANSACTION_COLUMNS = "id, account_id, booked_on, amount_cents, counterparty, purpose, category_id, note, import_hash, updated_at, deleted_at";
+const TRANSACTION_COLUMNS = "id, account_id, booked_on, amount_cents, counterparty, purpose, category_id, note, import_hash, budget_month, updated_at, deleted_at";
 const PAGE = 1000;
 
 const pendingItems = createPendingSet("daymark-pending-finance-items");
@@ -345,6 +351,7 @@ function toTransactionRow(userId: string, transaction: FinanceTransaction) {
     category_id: transaction.categoryId,
     note: transaction.note,
     import_hash: transaction.importHash,
+    budget_month: transaction.budgetMonth,
     updated_at: transaction.updatedAt || new Date().toISOString(),
     deleted_at: null,
   };
@@ -353,7 +360,7 @@ function toTransactionRow(userId: string, transaction: FinanceTransaction) {
 function fromTransactionRow(row: TransactionRow) {
   return normalizeTransaction({
     id: row.id, accountId: row.account_id, dateKey: row.booked_on, amountCents: Number(row.amount_cents), counterparty: row.counterparty,
-    purpose: row.purpose, categoryId: row.category_id, note: row.note, importHash: row.import_hash, updatedAt: row.updated_at,
+    purpose: row.purpose, categoryId: row.category_id, note: row.note, importHash: row.import_hash, budgetMonth: row.budget_month ?? null, updatedAt: row.updated_at,
   });
 }
 
@@ -576,7 +583,7 @@ export function ensureFinanceDefaults(): Promise<void> {
   ensureLoaded();
   if (state.category.length) return Promise.resolve();
   const now = new Date().toISOString();
-  const categories = defaultCategories.map(([categoryId, name, kind, categoryColor]) => ({ id: categoryId, name, kind, color: categoryColor, archived: false, updatedAt: now }));
+  const categories = defaultCategories.map(([categoryId, name, kind, categoryColor]) => ({ id: categoryId, name, kind, color: categoryColor, shiftFromDay: null, archived: false, updatedAt: now }));
   const rules = state.rule.length ? [] : defaultRules.map(([ruleId, pattern, categoryId], order) => ({ id: ruleId, pattern, categoryId, order, updatedAt: now }));
   return Promise.all([saveFinanceItems("category", categories), saveFinanceItems("rule", rules)]).then(() => undefined);
 }
@@ -651,17 +658,34 @@ export function accountBalance(account: FinanceAccount, transactions: FinanceTra
     transaction.accountId === account.id && transaction.dateKey > account.balanceDate ? sum + transaction.amountCents : sum, account.balanceCents);
 }
 
+/** Day from which incoming money of a category counts for the next month, by category id. */
+export function shiftDays(categories: FinanceCategory[]) {
+  return new Map(categories.flatMap((category) => category.kind === "income" && category.shiftFromDay ? [[category.id, category.shiftFromDay] as const] : []));
+}
+
+/**
+ * The month ("YYYY-MM") a booking counts for: its own choice, else the next
+ * month for income that arrives on or after the category's shift day, else its date.
+ */
+export function countMonth(transaction: FinanceTransaction, shifts: Map<string, number>) {
+  if (transaction.budgetMonth) return transaction.budgetMonth;
+  const shiftDay = transaction.categoryId ? shifts.get(transaction.categoryId) : undefined;
+  if (shiftDay && transaction.amountCents > 0 && Number(transaction.dateKey.slice(8, 10)) >= shiftDay) return shiftMonth(transaction.dateKey.slice(0, 7), 1);
+  return transaction.dateKey.slice(0, 7);
+}
+
 export type MonthSummary = { income: number; expenses: number; saving: number; net: number; savingsRate: number | null; byCategory: Map<string | null, number> };
 
 /** Income, spending and savings of one month ("YYYY-MM"). Transfers between own accounts are left out. */
 export function monthSummary(transactions: FinanceTransaction[], categories: FinanceCategory[], monthKey: string): MonthSummary {
   const kinds = new Map(categories.map((category) => [category.id, category.kind]));
+  const shifts = shiftDays(categories);
   let income = 0;
   let expenses = 0;
   let saving = 0;
   const byCategory = new Map<string | null, number>();
   for (const transaction of transactions) {
-    if (!transaction.dateKey.startsWith(monthKey)) continue;
+    if (countMonth(transaction, shifts) !== monthKey) continue;
     const kind = transaction.categoryId ? kinds.get(transaction.categoryId) : undefined;
     if (kind === "transfer") continue;
     if (kind === "saving") { saving -= transaction.amountCents; continue; }

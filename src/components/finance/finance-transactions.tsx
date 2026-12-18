@@ -7,12 +7,15 @@ import { Card, Sheet } from "@/components/ui/card";
 import {
   categorize,
   centsToInput,
+  countMonth,
   deleteTransactions,
   merchantKeyword,
   newFinanceId,
   parseEuro,
   saveFinanceItem,
   saveTransactions,
+  shiftDays,
+  shiftMonth,
   type FinanceCategory,
   type FinanceRule,
   type FinanceSnapshot,
@@ -21,7 +24,7 @@ import {
 import { CategoryChip, CategoryPicker, type CategoryChoice } from "./category-picker";
 import { buildImportPreview, decodeCsv, type ImportPreview } from "@/lib/finance-import";
 import { cn } from "@/lib/utils";
-import { EmptyState, Field, formatDateShort, Money, MonthSwitcher, Select, TextInput } from "./finance-ui";
+import { EmptyState, Field, formatDateShort, Money, monthLabel, MonthSwitcher, Select, TextInput } from "./finance-ui";
 
 type Write = (write: Promise<void>) => void;
 
@@ -64,17 +67,18 @@ export function TransactionsPanel({
   const [notice, setNotice] = useState("");
 
   const categories = useMemo(() => new Map(finance.category.map((category) => [category.id, category])), [finance.category]);
+  const shifts = useMemo(() => shiftDays(finance.category), [finance.category]);
   const accounts = useMemo(() => new Map(finance.account.map((account) => [account.id, account])), [finance.account]);
   const uncategorizedCount = finance.transactions.filter((transaction) => !transaction.categoryId).length;
 
   const list = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return finance.transactions.filter((transaction) =>
-      (allMonths || transaction.dateKey.startsWith(monthKey))
+      (allMonths || countMonth(transaction, shifts) === monthKey)
       && (accountFilter === "all" || transaction.accountId === accountFilter)
       && (categoryFilter === "all" || (categoryFilter === UNCATEGORIZED ? !transaction.categoryId : transaction.categoryId === categoryFilter))
       && (!needle || `${transaction.counterparty} ${transaction.purpose} ${transaction.note}`.toLowerCase().includes(needle)));
-  }, [finance.transactions, allMonths, monthKey, accountFilter, categoryFilter, query]);
+  }, [finance.transactions, shifts, allMonths, monthKey, accountFilter, categoryFilter, query]);
   const shown = list.slice(0, 300);
   const total = list.reduce((sum, transaction) => sum + transaction.amountCents, 0);
 
@@ -108,7 +112,7 @@ export function TransactionsPanel({
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        {!allMonths && <MonthSwitcher monthKey={monthKey} maxMonth={todayKey.slice(0, 7)} onChange={onMonthChange} />}
+        {!allMonths && <MonthSwitcher monthKey={monthKey} maxMonth={shiftMonth(todayKey.slice(0, 7), 1)} onChange={onMonthChange} />}
         <label className="inline-flex items-center gap-2 rounded-full border border-line px-3 py-2 text-xs font-medium text-muted">
           <input type="checkbox" checked={allMonths} onChange={(event) => setAllMonths(event.target.checked)} className="accent-[var(--forest)]" />Alle Monate
         </label>
@@ -162,6 +166,7 @@ export function TransactionsPanel({
                         <span className="block truncate text-sm font-medium text-ink">{transaction.counterparty || transaction.purpose || "Ohne Empfänger"}</span>
                         <span className="block truncate text-xs text-muted">
                           {formatDateShort(transaction.dateKey)}
+                          {countMonth(transaction, shifts) !== transaction.dateKey.slice(0, 7) && <span className="font-semibold text-forest"> · zählt für {monthLabel(countMonth(transaction, shifts))}</span>}
                           {finance.account.length > 1 && ` · ${accounts.get(transaction.accountId)?.name ?? "Konto gelöscht"}`}
                           {transaction.counterparty && transaction.purpose && ` · ${transaction.purpose}`}
                         </span>
@@ -246,6 +251,9 @@ function TransactionForm({ transaction, finance, todayKey, onDone, onWrite }: { 
   const [purpose, setPurpose] = useState(transaction?.purpose ?? "");
   const [categoryId, setCategoryId] = useState(transaction?.categoryId ?? "");
   const [note, setNote] = useState(transaction?.note ?? "");
+  const [budgetMonth, setBudgetMonth] = useState(transaction?.budgetMonth ?? "");
+  const bookedMonth = dateKey.slice(0, 7);
+  const autoMonth = countMonth({ ...(transaction ?? {}), dateKey, amountCents: direction === "in" ? 1 : -1, categoryId: categoryId || null, budgetMonth: null } as FinanceTransaction, shiftDays(finance.category));
   const [makeRule, setMakeRule] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const keyword = merchantKeyword(counterparty, purpose);
@@ -259,7 +267,7 @@ function TransactionForm({ transaction, finance, todayKey, onDone, onWrite }: { 
     const signed = Math.abs(cents) * (direction === "out" ? -1 : 1);
     const next: FinanceTransaction = {
       id: transaction?.id ?? newFinanceId(), accountId, dateKey, amountCents: signed, counterparty: counterparty.trim(), purpose: purpose.trim(),
-      categoryId: categoryId || null, note: note.trim(), importHash: transaction?.importHash ?? null, updatedAt: "",
+      categoryId: categoryId || null, note: note.trim(), importHash: transaction?.importHash ?? null, budgetMonth: budgetMonth || null, updatedAt: "",
     };
     const changes = [next];
     if (makeRule && categoryId && keyword.length >= 3) {
@@ -303,6 +311,15 @@ function TransactionForm({ transaction, finance, todayKey, onDone, onWrite }: { 
           <span>Regel merken: Buchungen mit „{keyword}“ immer so einordnen<span className="block text-xs text-muted">Legt eine Regel an und ordnet passende Buchungen ohne Kategorie sofort zu.</span></span>
         </label>
       )}
+      <Field label="Zählt für Monat" hint="Zum Beispiel, wenn das Dezember-Gehalt schon Ende November kommt.">
+        <Select value={budgetMonth} onChange={(event) => setBudgetMonth(event.target.value)}>
+          <option value="">Automatisch ({monthLabel(autoMonth)})</option>
+          {[-1, 0, 1].map((offset) => {
+            const month = shiftMonth(bookedMonth, offset);
+            return <option key={offset} value={month}>{monthLabel(month)}{offset === 0 ? " (Buchungsmonat)" : ""}</option>;
+          })}
+        </Select>
+      </Field>
       <Field label="Notiz"><TextInput value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} placeholder="optional" /></Field>
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       <CategoryPicker
@@ -356,7 +373,7 @@ function ImportSheet({ open, finance, onClose, onWrite, onImported }: { open: bo
     if (!selectedAccount || !fresh.length) return;
     const list: FinanceTransaction[] = fresh.map((booking) => ({
       id: newFinanceId(), accountId: selectedAccount.id, dateKey: booking.dateKey, amountCents: booking.amountCents, counterparty: booking.counterparty,
-      purpose: booking.purpose, categoryId: booking.categoryId, note: "", importHash: booking.importHash, updatedAt: "",
+      purpose: booking.purpose, categoryId: booking.categoryId, note: "", importHash: booking.importHash, budgetMonth: null, updatedAt: "",
     }));
     onWrite(saveTransactions(list));
     const categorized = list.filter((transaction) => transaction.categoryId).length;
