@@ -1,6 +1,6 @@
 /**
- * CSV import for bank exports. Built for the Sparkasse formats "CSV-CAMT" and
- * "CSV-MT940"; columns are found by their header names, so exports of other
+ * CSV import for bank exports. Built for the Sparkasse formats "CSV-CAMT V2",
+ * "CSV-CAMT V8" and "CSV-MT940"; columns are found by their header names, so exports of other
  * banks (DKB, ING, Volksbank, N26) usually work as well.
  */
 import { categorize, type FinanceRule, type FinanceTransaction } from "@/lib/finance";
@@ -61,12 +61,12 @@ const normalizeHeader = (value: string) => value.toLowerCase()
 
 const headerNames = {
   date: ["buchungstag", "buchungsdatum", "datum", "valutadatum", "wertstellung"],
-  amount: ["betrag", "betrageur", "betragineur", "umsatz", "umsatzineur", "betrageuro"],
+  amount: ["betrag", "betrageur", "betragineur", "umsatz", "umsatzineur", "betrageuro", "buchungsbetrag"],
   counterparty: [
     "beguenstigterzahlungspflichtiger", "namezahlungsbeteiligter", "zahlungsempfaengerin", "zahlungspflichtiger",
     "auftraggeberempfaenger", "empfaenger", "zahlungsempfaenger", "gegenseite", "partnername", "name",
   ],
-  purpose: ["verwendungszweck", "beschreibung"],
+  purpose: ["verwendungszweck", "beschreibung", "transaktionsbeschreibung"],
   bookingText: ["buchungstext", "umsatztyp", "transaktionstyp"],
   info: ["info", "status"],
 };
