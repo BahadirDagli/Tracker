@@ -7,6 +7,7 @@ import { BottomNav, Logo, Sidebar, viewHashes, type View } from "@/components/ap
 import { ThemeSheet } from "@/components/app/theme-picker";
 import { AgendaIcon, AgendaList } from "@/components/calendar/agenda-list";
 import { CalendarView, monthGridRange } from "@/components/calendar/calendar-view";
+import { FinanceView } from "@/components/finance/finance-view";
 import { FingerView } from "@/components/finger/finger-view";
 import { GymProgressView } from "@/components/gym/gym-progress-view";
 import { GymView } from "@/components/gym/gym-view";
@@ -70,6 +71,14 @@ import {
   type FingerSession,
   type FingerSnapshot,
 } from "@/lib/finger";
+import {
+  clearFinanceLocal,
+  ensureFinanceDefaults,
+  getFinanceSnapshot,
+  getServerFinanceSnapshot,
+  loadFinanceCloud,
+  subscribeToFinance,
+} from "@/lib/finance";
 import { dayProgress } from "@/lib/habit-stats";
 import { isOverdue } from "@/lib/tasks";
 import {
@@ -244,6 +253,7 @@ export default function Home() {
     loadAndMigrateCloudHistory(user.id, controller.signal)
       .then(() => loadGymCloud(user.id, controller.signal))
       .then(() => loadFingerCloud(user.id, controller.signal))
+      .then(() => loadFinanceCloud(user.id, controller.signal))
       .then(() => {
         if (cancelled) return;
         setActiveCloudUserId(user.id);
@@ -331,6 +341,7 @@ export default function Home() {
       clearLocalCloudCopy();
       clearGymLocal();
       clearFingerLocal();
+      clearFinanceLocal();
     } catch (error) {
       setCloudError(error instanceof Error ? error.message : "Abmelden fehlgeschlagen.");
       setSyncStatus("error");
@@ -354,6 +365,7 @@ export default function Home() {
   const gym = useMemo(() => JSON.parse(gymSnapshot) as GymSnapshot, [gymSnapshot]);
   const fingerSnapshot = useSyncExternalStore(subscribeToChanges, getFingerSnapshot, () => emptyFingerSnapshot);
   const finger = useMemo(() => JSON.parse(fingerSnapshot) as FingerSnapshot, [fingerSnapshot]);
+  const finance = useSyncExternalStore(subscribeToFinance, getFinanceSnapshot, getServerFinanceSnapshot);
   const gymExercises = useMemo(() => [...builtInExercises, ...gym.customExercises], [gym.customExercises]);
   const gymNote = !user || !gym.cloudChecked ? null : !gym.cloudReady ? "005" as const : !gym.v6Ready ? "006" as const : null;
   const activeDayKey = selectedDayKey && todayKey && selectedDayKey <= todayKey ? selectedDayKey : todayKey;
@@ -530,6 +542,11 @@ export default function Home() {
   useEffect(() => {
     if (view === "finger" && historyLoaded) ensureFingerHabit();
   }, [view, historyLoaded, ensureFingerHabit]);
+
+  // Default categories and rules, once the finance tab is opened and the cloud data has loaded.
+  useEffect(() => {
+    if (view === "finance" && historyLoaded && (finance.cloudChecked || !user)) void ensureFinanceDefaults().catch(() => undefined);
+  }, [view, historyLoaded, finance.cloudChecked, user]);
 
   function saveFingerSession(session: FingerSession) {
     watchCloudWrite(saveSession(session));
@@ -768,6 +785,15 @@ export default function Home() {
             onReloadFeeds={() => { clearFeedCache(); setFeedReload((value) => value + 1); }}
             onEditDay={(key) => { changeDay(key); changeView("today"); }}
             feedsCloudNote={cloudNote}
+          />
+        )}
+
+        {view === "finance" && (
+          <FinanceView
+            finance={finance}
+            todayKey={todayKey}
+            migrationNote={Boolean(user && finance.cloudChecked && !finance.cloudReady)}
+            onWrite={watchCloudWrite}
           />
         )}
 

@@ -1,12 +1,12 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { BarChart3, CalendarDays, CheckCircle2, Dumbbell, Hand, ListTodo, LogOut, Palette, Sparkles, TrendingUp } from "lucide-react";
+import { BarChart3, CalendarDays, CheckCircle2, Dumbbell, Hand, ListTodo, LogOut, Palette, Sparkles, TrendingUp, Wallet } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type View = "today" | "stats" | "gym" | "progress" | "finger" | "calendar" | "tasks";
+export type View = "today" | "stats" | "gym" | "progress" | "finger" | "calendar" | "tasks" | "finance";
 
-export const viewHashes: Record<View, string> = { today: "heute", stats: "statistik", gym: "gym", progress: "gym-progress", finger: "fingertraining", calendar: "kalender", tasks: "aufgaben" };
+export const viewHashes: Record<View, string> = { today: "heute", stats: "statistik", gym: "gym", progress: "gym-progress", finger: "fingertraining", calendar: "kalender", tasks: "aufgaben", finance: "finanzen" };
 
 const items: { view: View; label: string; Icon: typeof CheckCircle2; long?: string }[] = [
   { view: "today", label: "Heute", Icon: CheckCircle2 },
@@ -16,6 +16,7 @@ const items: { view: View; label: string; Icon: typeof CheckCircle2; long?: stri
   { view: "finger", label: "Finger", Icon: Hand, long: "Fingertraining" },
   { view: "calendar", label: "Kalender", Icon: CalendarDays },
   { view: "tasks", label: "Aufgaben", Icon: ListTodo },
+  { view: "finance", label: "Finanzen", Icon: Wallet },
 ];
 
 export function Logo() {
@@ -83,7 +84,7 @@ export function Sidebar({
 export function BottomNav({ view, onChange, badges }: { view: View; onChange: (view: View) => void; badges: Partial<Record<View, number>> }) {
   return (
     <nav aria-label="Hauptnavigation" className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/90 backdrop-blur-lg lg:hidden">
-      <div className="mx-auto grid max-w-xl grid-cols-7">
+      <div className="mx-auto grid max-w-2xl grid-cols-8">
         {items.map(({ view: target, label, Icon }) => (
           <button
             key={target}
@@ -92,7 +93,7 @@ export function BottomNav({ view, onChange, badges }: { view: View; onChange: (v
             aria-current={view === target ? "page" : undefined}
             className={cn("relative flex min-w-0 flex-col items-center gap-0.5 pb-2 pt-2.5 text-[10px] font-medium transition-colors sm:text-[11px]", view === target ? "text-forest" : "text-muted")}
           >
-            <span className={cn("grid h-7 w-10 place-items-center rounded-full transition-colors sm:w-14", view === target && "bg-sage")}>
+            <span className={cn("grid h-7 w-9 place-items-center rounded-full transition-colors sm:w-14", view === target && "bg-sage")}>
               <Icon size={20} strokeWidth={view === target ? 2.2 : 1.8} />
             </span>
             <span className="max-w-full truncate px-0.5">{label}</span>
