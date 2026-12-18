@@ -609,6 +609,25 @@ export function newFinanceId() {
   return crypto.randomUUID();
 }
 
+const placeholderNames = /^(notprovided|not provided|n\/a|unbekannt)$/i;
+
+/**
+ * A short, lower-case merchant name for a rule, e.g.
+ * "REWE SAGT DANKE. 45400270/Ubstadter /DE" -> "rewe sagt danke".
+ */
+export function merchantKeyword(counterparty: string, purpose: string) {
+  const source = counterparty.trim() && !placeholderNames.test(counterparty.trim()) ? counterparty : purpose;
+  const head = source.split("/").map((part) => part.trim()).find(Boolean) ?? "";
+  const words = head.toLowerCase()
+    .replace(/[.,;:*]+(\s|$)/g, " ")
+    .split(/\s+/)
+    .map((word) => word.replace(/^\d+(?=[a-zäöüß])/, ""))
+    .filter((word) => word && !/\d/.test(word));
+  // Branch markers such as "Fil 0041" or "Filiale 12" say nothing about the merchant.
+  while (words.length > 1 && /^(fil|filiale|nr|sagt|danke)$/.test(words[words.length - 1])) words.pop();
+  return words.join(" ").slice(0, 40);
+}
+
 export function categorize(rules: FinanceRule[], ...texts: string[]): string | null {
   const haystack = texts.join(" ").toLowerCase();
   const sorted = [...rules].sort((first, second) => first.order - second.order);

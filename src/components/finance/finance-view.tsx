@@ -113,7 +113,7 @@ function Overview({
   }
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <MonthSwitcher monthKey={monthKey} maxMonth={todayKey.slice(0, 7)} onChange={onMonthChange} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile label="Vermögen" value={formatEuro(netWorth, true)} tone="accent" icon={<Landmark size={13} />} caption={`${accounts.length} ${accounts.length === 1 ? "Konto" : "Konten"} heute`} />
@@ -123,7 +123,7 @@ function Overview({
       </div>
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <div className="grid gap-4">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
           <Card>
             <CardHeader title="Ausgaben nach Kategorie" icon={<Wallet size={17} />} subtitle={monthLabel(monthKey)}>
               <button type="button" onClick={() => onOpen("budget")} className="inline-flex items-center gap-0.5 text-xs font-medium text-forest hover:underline">Budget<ChevronRight size={14} /></button>
@@ -157,7 +157,7 @@ function Overview({
           </Card>
         </div>
 
-        <div className="grid gap-4">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
           <Card>
             <CardHeader title="Sparziele" icon={<Target size={17} />}>
               <button type="button" onClick={() => onOpen("goals")} className="inline-flex items-center gap-0.5 text-xs font-medium text-forest hover:underline">Alle<ChevronRight size={14} /></button>

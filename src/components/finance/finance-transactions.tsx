@@ -8,6 +8,7 @@ import {
   categorize,
   centsToInput,
   deleteTransactions,
+  merchantKeyword,
   newFinanceId,
   parseEuro,
   saveFinanceItem,
@@ -17,9 +18,10 @@ import {
   type FinanceSnapshot,
   type FinanceTransaction,
 } from "@/lib/finance";
+import { CategoryChip, CategoryPicker, type CategoryChoice } from "./category-picker";
 import { buildImportPreview, decodeCsv, type ImportPreview } from "@/lib/finance-import";
 import { cn } from "@/lib/utils";
-import { CategoryDot, EmptyState, Field, formatDateShort, Money, MonthSwitcher, Select, TextInput } from "./finance-ui";
+import { EmptyState, Field, formatDateShort, Money, MonthSwitcher, Select, TextInput } from "./finance-ui";
 
 type Write = (write: Promise<void>) => void;
 
@@ -76,8 +78,19 @@ export function TransactionsPanel({
   const shown = list.slice(0, 300);
   const total = list.reduce((sum, transaction) => sum + transaction.amountCents, 0);
 
-  function setCategory(transaction: FinanceTransaction, categoryId: string | null) {
-    onWrite(saveTransactions([{ ...transaction, categoryId }]));
+  const [picking, setPicking] = useState<FinanceTransaction | null>(null);
+
+  function applyChoice(transaction: FinanceTransaction, choice: CategoryChoice) {
+    const changes = [{ ...transaction, categoryId: choice.categoryId }];
+    if (choice.rulePattern && choice.categoryId) {
+      const rule = rememberRule(finance.rule, choice.rulePattern, choice.categoryId);
+      onWrite(saveFinanceItem("rule", rule));
+      for (const other of finance.transactions) {
+        if (other.id !== transaction.id && !other.categoryId && categorize([rule], other.counterparty, other.purpose)) changes.push({ ...other, categoryId: choice.categoryId });
+      }
+      setNotice(changes.length > 1 ? `Regel „${rule.pattern}“ gespeichert. ${changes.length === 2 ? "Eine weitere Buchung wurde" : `${changes.length - 1} weitere Buchungen wurden`} mit zugeordnet.` : `Regel „${rule.pattern}“ gespeichert.`);
+    }
+    onWrite(saveTransactions(changes));
   }
 
   function applyRules() {
@@ -93,7 +106,7 @@ export function TransactionsPanel({
   const hasAccounts = finance.account.some((account) => !account.archived);
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <div className="flex flex-wrap items-center gap-2">
         {!allMonths && <MonthSwitcher monthKey={monthKey} maxMonth={todayKey.slice(0, 7)} onChange={onMonthChange} />}
         <label className="inline-flex items-center gap-2 rounded-full border border-line px-3 py-2 text-xs font-medium text-muted">
@@ -105,7 +118,7 @@ export function TransactionsPanel({
         </div>
       </div>
 
-      <Card className="grid gap-3">
+      <Card className="grid grid-cols-[minmax(0,1fr)] gap-3">
         <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
           <label className="relative">
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
@@ -123,7 +136,7 @@ export function TransactionsPanel({
         </div>
         {uncategorizedCount > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-surface-2 px-3 py-2 text-xs text-muted">
-            <span>{uncategorizedCount} Buchungen haben noch keine Kategorie.</span>
+            <span>{uncategorizedCount === 1 ? "1 Buchung hat" : `${uncategorizedCount} Buchungen haben`} noch keine Kategorie.</span>
             <button type="button" onClick={applyRules} className="inline-flex items-center gap-1 font-semibold text-forest hover:underline"><Wand2 size={13} />Regeln anwenden</button>
           </div>
         )}
@@ -144,26 +157,18 @@ export function TransactionsPanel({
                 const category = transaction.categoryId ? categories.get(transaction.categoryId) : null;
                 return (
                   <li key={transaction.id} className="flex items-center gap-3 px-1 py-2.5">
-                    <button type="button" onClick={() => setEditing(transaction)} className="min-w-0 flex-1 text-left">
-                      <span className="block truncate text-sm font-medium text-ink">{transaction.counterparty || transaction.purpose || "Ohne Empfänger"}</span>
-                      <span className="block truncate text-xs text-muted">
-                        {formatDateShort(transaction.dateKey)}
-                        {finance.account.length > 1 && ` · ${accounts.get(transaction.accountId)?.name ?? "Konto gelöscht"}`}
-                        {transaction.counterparty && transaction.purpose && ` · ${transaction.purpose}`}
-                      </span>
-                    </button>
-                    <span className="hidden items-center gap-1.5 sm:flex">
-                      <CategoryDot category={category} />
-                      <select
-                        aria-label={`Kategorie für ${transaction.counterparty || "Buchung"}`}
-                        value={transaction.categoryId ?? ""}
-                        onChange={(event) => setCategory(transaction, event.target.value || null)}
-                        className={cn("max-w-44 truncate rounded-lg bg-transparent py-1 text-xs outline-none hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-forest", category ? "text-ink" : "font-semibold text-amber-700 dark:text-amber-300")}
-                      >
-                        <option value="">Kategorie wählen</option>
-                        <CategoryOptions categories={finance.category} />
-                      </select>
-                    </span>
+                    <div className="min-w-0 flex-1">
+                      <button type="button" onClick={() => setEditing(transaction)} className="block w-full min-w-0 text-left">
+                        <span className="block truncate text-sm font-medium text-ink">{transaction.counterparty || transaction.purpose || "Ohne Empfänger"}</span>
+                        <span className="block truncate text-xs text-muted">
+                          {formatDateShort(transaction.dateKey)}
+                          {finance.account.length > 1 && ` · ${accounts.get(transaction.accountId)?.name ?? "Konto gelöscht"}`}
+                          {transaction.counterparty && transaction.purpose && ` · ${transaction.purpose}`}
+                        </span>
+                      </button>
+                      <CategoryChip category={category} onClick={() => setPicking(transaction)} label={`Kategorie für ${transaction.counterparty || "Buchung"}: ${category?.name ?? "keine"}`} className="mt-1.5 sm:hidden" />
+                    </div>
+                    <CategoryChip category={category} onClick={() => setPicking(transaction)} label={`Kategorie für ${transaction.counterparty || "Buchung"}: ${category?.name ?? "keine"}`} className="hidden w-44 shrink-0 sm:inline-flex" />
                     <Money cents={transaction.amountCents} signed className="w-24 shrink-0 text-right text-sm font-semibold" />
                   </li>
                 );
@@ -184,6 +189,16 @@ export function TransactionsPanel({
         todayKey={todayKey}
         onClose={() => { setEditing(null); setCreating(false); }}
         onWrite={onWrite}
+      />
+      <CategoryPicker
+        open={Boolean(picking)}
+        onClose={() => setPicking(null)}
+        categories={finance.category}
+        transactions={finance.transactions}
+        rules={finance.rule}
+        transaction={picking}
+        selectedId={picking?.categoryId ?? null}
+        onChoose={(choice) => { if (picking) applyChoice(picking, choice); }}
       />
       <ImportSheet open={importOpen} finance={finance} onClose={() => setImportOpen(false)} onWrite={onWrite} onImported={(message) => { setNotice(message); setAllMonths(true); }} />
     </div>
@@ -232,6 +247,8 @@ function TransactionForm({ transaction, finance, todayKey, onDone, onWrite }: { 
   const [categoryId, setCategoryId] = useState(transaction?.categoryId ?? "");
   const [note, setNote] = useState(transaction?.note ?? "");
   const [makeRule, setMakeRule] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const keyword = merchantKeyword(counterparty, purpose);
   const [error, setError] = useState("");
 
   function submit(event: FormEvent) {
@@ -245,8 +262,8 @@ function TransactionForm({ transaction, finance, todayKey, onDone, onWrite }: { 
       categoryId: categoryId || null, note: note.trim(), importHash: transaction?.importHash ?? null, updatedAt: "",
     };
     const changes = [next];
-    if (makeRule && categoryId && counterparty.trim()) {
-      const rule: FinanceRule = { id: newFinanceId(), pattern: counterparty.trim().toLowerCase(), categoryId, order: -1 - finance.rule.length, updatedAt: "" };
+    if (makeRule && categoryId && keyword.length >= 3) {
+      const rule = rememberRule(finance.rule, keyword, categoryId);
       onWrite(saveFinanceItem("rule", rule));
       for (const other of finance.transactions) {
         if (other.id !== next.id && !other.categoryId && categorize([rule], other.counterparty, other.purpose)) changes.push({ ...other, categoryId });
@@ -270,28 +287,45 @@ function TransactionForm({ transaction, finance, todayKey, onDone, onWrite }: { 
       <Field label="Empfänger / Auftraggeber"><TextInput value={counterparty} maxLength={200} onChange={(event) => setCounterparty(event.target.value)} placeholder="z. B. REWE" /></Field>
       <Field label="Verwendungszweck"><TextInput value={purpose} maxLength={500} onChange={(event) => setPurpose(event.target.value)} /></Field>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Kategorie">
-          <Select value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
-            <option value="">Ohne Kategorie</option>
-            <CategoryOptions categories={finance.category} />
-          </Select>
-        </Field>
+        <div className="grid gap-1.5">
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted">Kategorie</span>
+          <CategoryChip category={finance.category.find((category) => category.id === categoryId)} onClick={() => setPickerOpen(true)} className="h-10 justify-self-start px-3.5 text-sm" />
+        </div>
         <Field label="Konto">
           <Select value={accountId} onChange={(event) => setAccountId(event.target.value)}>
             {activeAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
           </Select>
         </Field>
       </div>
-      {categoryId && counterparty.trim() && (
+      {categoryId && keyword.length >= 3 && (
         <label className="flex items-start gap-2 text-sm text-ink">
           <input type="checkbox" checked={makeRule} onChange={(event) => setMakeRule(event.target.checked)} className="mt-1 accent-[var(--forest)]" />
-          <span>Künftig alle Buchungen von „{counterparty.trim()}“ so einordnen<span className="block text-xs text-muted">Legt eine Regel an und ordnet passende Buchungen ohne Kategorie sofort zu.</span></span>
+          <span>Regel merken: Buchungen mit „{keyword}“ immer so einordnen<span className="block text-xs text-muted">Legt eine Regel an und ordnet passende Buchungen ohne Kategorie sofort zu.</span></span>
         </label>
       )}
       <Field label="Notiz"><TextInput value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} placeholder="optional" /></Field>
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      <CategoryPicker
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        categories={finance.category}
+        transactions={finance.transactions}
+        rules={finance.rule}
+        transaction={null}
+        preferIncome={direction === "in"}
+        selectedId={categoryId || null}
+        offerRule={false}
+        onChoose={(choice) => setCategoryId(choice.categoryId ?? "")}
+      />
     </form>
   );
+}
+
+/** A new rule for the pattern, or the existing one with that pattern pointed at the category. */
+function rememberRule(rules: FinanceRule[], pattern: string, categoryId: string): FinanceRule {
+  const existing = rules.find((rule) => rule.pattern === pattern);
+  const order = Math.min(0, ...rules.map((rule) => rule.order)) - 1;
+  return existing ? { ...existing, categoryId, order } : { id: newFinanceId(), pattern, categoryId, order, updatedAt: "" };
 }
 
 function ImportSheet({ open, finance, onClose, onWrite, onImported }: { open: boolean; finance: FinanceSnapshot; onClose: () => void; onWrite: Write; onImported: (message: string) => void }) {

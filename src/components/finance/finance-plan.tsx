@@ -58,7 +58,7 @@ export function BudgetPanel({ finance, monthKey, todayKey, onMonthChange, onWrit
   }
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <MonthSwitcher monthKey={monthKey} maxMonth={shiftMonth(todayKey.slice(0, 7), 1)} onChange={onMonthChange} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile label="Budget gesamt" value={formatEuro(totalBudget, true)} caption="pro Monat" />
@@ -123,7 +123,7 @@ export function RecurringPanel({ finance, todayKey, onWrite }: { finance: Financ
   const dueSoon = items.filter(({ item, due }) => item.active && item.amountCents < 0 && due <= in30).reduce((sum, { item }) => sum - item.amountCents, 0);
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile label="Fixkosten pro Monat" value={formatEuro(monthlyCosts, true)} tone="accent" caption="Jahresbeträge anteilig" />
         <StatTile label="Pro Jahr" value={formatEuro(monthlyCosts * 12, true)} />
@@ -256,7 +256,7 @@ export function GoalsPanel({ finance, todayKey, onWrite }: { finance: FinanceSna
   const monthly = goals.reduce((sum, goal) => sum + goal.monthlyCents, 0);
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         <StatTile label="Gespart für Ziele" value={formatEuro(totalSaved, true)} tone="accent" caption={totalTarget ? `von ${formatEuro(totalTarget, true)}` : undefined} />
         <StatTile label="Geplante Sparrate" value={formatEuro(monthly, true)} caption="pro Monat, alle Ziele" />
