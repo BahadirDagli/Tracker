@@ -114,7 +114,7 @@ function Overview({
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
-      <MonthSwitcher monthKey={monthKey} maxMonth={todayKey.slice(0, 7)} onChange={onMonthChange} />
+      <MonthSwitcher monthKey={monthKey} maxMonth={shiftMonth(todayKey.slice(0, 7), 1)} onChange={onMonthChange} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile label="Vermögen" value={formatEuro(netWorth, true)} tone="accent" icon={<Landmark size={13} />} caption={`${accounts.length} ${accounts.length === 1 ? "Konto" : "Konten"} heute`} />
         <StatTile label="Einnahmen" value={formatEuro(summary.income, true)} caption={monthLabel(monthKey)} />

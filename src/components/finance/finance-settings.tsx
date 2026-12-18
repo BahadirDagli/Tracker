@@ -121,7 +121,7 @@ function Categories({ finance, onWrite }: { finance: FinanceSnapshot; onWrite: W
   function add(event: FormEvent) {
     event.preventDefault();
     if (!name.trim()) return;
-    onWrite(saveFinanceItem("category", { id: newFinanceId(), name: name.trim(), kind, color: categoryPalette[finance.category.length % categoryPalette.length], archived: false, updatedAt: "" }));
+    onWrite(saveFinanceItem("category", { id: newFinanceId(), name: name.trim(), kind, color: categoryPalette[finance.category.length % categoryPalette.length], shiftFromDay: null, archived: false, updatedAt: "" }));
     setName("");
   }
 
@@ -139,7 +139,8 @@ function Categories({ finance, onWrite }: { finance: FinanceSnapshot; onWrite: W
             <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">{label}</h3>
             <ul className="divide-y divide-line">
               {list.map((category) => (
-                <li key={category.id} className={cn("flex items-center gap-2 py-1.5", category.archived && "opacity-50")}>
+                <li key={category.id} className={cn("py-1.5", category.archived && "opacity-50")}>
+                  <div className="flex items-center gap-2">
                   <label className="relative grid size-6 shrink-0 cursor-pointer place-items-center">
                     <CategoryDot category={category} className="size-4" />
                     <input type="color" aria-label={`Farbe von ${category.name}`} value={category.color} onChange={(event) => update(category, { color: event.target.value })} className="absolute inset-0 cursor-pointer opacity-0" />
@@ -154,6 +155,30 @@ function Categories({ finance, onWrite }: { finance: FinanceSnapshot; onWrite: W
                     className="h-9 min-w-0 flex-1 rounded-lg bg-transparent px-2 text-base text-ink outline-none hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-forest sm:text-sm"
                   />
                   <button type="button" onClick={() => update(category, { archived: !category.archived })} className="rounded-lg px-2 py-1 text-xs font-medium text-muted hover:bg-surface-2 hover:text-ink">{category.archived ? "Aktivieren" : "Ausblenden"}</button>
+                  </div>
+                  {category.kind === "income" && (
+                    <label className="ml-8 mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                      <input
+                        type="checkbox"
+                        checked={category.shiftFromDay !== null}
+                        onChange={(event) => update(category, { shiftFromDay: event.target.checked ? 20 : null })}
+                        className="accent-[var(--forest)]"
+                      />
+                      Eingänge ab Tag
+                      <input
+                        key={`${category.id}-${category.shiftFromDay}`}
+                        type="number"
+                        min={1}
+                        max={31}
+                        aria-label={`Ab welchem Tag ${category.name} für den Folgemonat zählt`}
+                        disabled={category.shiftFromDay === null}
+                        defaultValue={category.shiftFromDay ?? 20}
+                        onBlur={(event) => { const day = Math.round(Number(event.target.value)); if (day >= 1 && day <= 31 && day !== category.shiftFromDay) update(category, { shiftFromDay: day }); }}
+                        className="h-7 w-12 rounded-md border border-line bg-surface px-1.5 text-center text-base text-ink disabled:opacity-50 sm:text-xs"
+                      />
+                      zählen für den Folgemonat
+                    </label>
+                  )}
                 </li>
               ))}
             </ul>
