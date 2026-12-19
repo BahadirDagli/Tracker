@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { BarChart3, CalendarDays, CheckCircle2, Dumbbell, Hand, ListTodo, LogOut, Palette, Sparkles, TrendingUp, Wallet } from "lucide-react";
+import { BarChart3, CalendarDays, CheckCircle2, Dumbbell, ListTodo, Mountain, LogOut, Palette, Sparkles, TrendingUp, Wallet } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export type View = "today" | "stats" | "gym" | "progress" | "finger" | "calendar" | "tasks" | "finance";
@@ -13,7 +13,7 @@ const items: { view: View; label: string; Icon: typeof CheckCircle2; long?: stri
   { view: "stats", label: "Statistik", Icon: BarChart3 },
   { view: "gym", label: "Gym", Icon: Dumbbell },
   { view: "progress", label: "Progress", Icon: TrendingUp, long: "Gym-Progress" },
-  { view: "finger", label: "Finger", Icon: Hand, long: "Fingertraining" },
+  { view: "finger", label: "Klettern", Icon: Mountain, long: "Klettern" },
   { view: "calendar", label: "Kalender", Icon: CalendarDays },
   { view: "tasks", label: "Aufgaben", Icon: ListTodo },
   { view: "finance", label: "Finanzen", Icon: Wallet },
