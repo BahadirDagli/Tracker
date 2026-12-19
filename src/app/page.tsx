@@ -8,12 +8,13 @@ import { ThemeSheet } from "@/components/app/theme-picker";
 import { AgendaIcon, AgendaList } from "@/components/calendar/agenda-list";
 import { CalendarView, monthGridRange } from "@/components/calendar/calendar-view";
 import { FinanceView } from "@/components/finance/finance-view";
+import { BoulderView } from "@/components/boulder/boulder-view";
 import { FingerView } from "@/components/finger/finger-view";
 import { GymProgressView } from "@/components/gym/gym-progress-view";
 import { GymView } from "@/components/gym/gym-view";
 import { StatsView } from "@/components/stats/stats-view";
 import { TasksView } from "@/components/tasks/tasks-view";
-import { Card, CardHeader } from "@/components/ui/card";
+import { Card, CardHeader, SegmentedControl } from "@/components/ui/card";
 import { DayNavigator } from "@/components/today/day-navigator";
 import { HabitList } from "@/components/today/habit-list";
 import { HabitManager } from "@/components/today/habit-manager";
@@ -72,6 +73,16 @@ import {
   type FingerSnapshot,
 } from "@/lib/finger";
 import {
+  clearBoulderLocal,
+  deleteBoulderSession,
+  emptyBoulderSnapshot,
+  getBoulderSnapshot,
+  loadBoulderCloud,
+  saveBoulderSession,
+  type BoulderSession,
+  type BoulderSnapshot,
+} from "@/lib/boulder";
+import {
   clearFinanceLocal,
   ensureFinanceDefaults,
   getFinanceSnapshot,
@@ -93,6 +104,9 @@ import {
   saveTodos,
   saveTrackerValues,
   subscribeToChanges,
+  notifyChange,
+  readStorage,
+  writeStorage,
   type CalendarEvent,
   type CalendarFeed,
   type TodoItem,
@@ -113,6 +127,12 @@ function subscribeToClock(callback: () => void) {
 function viewFromHash(): View {
   const hash = window.location.hash.slice(1);
   return (Object.entries(viewHashes).find(([, value]) => value === hash)?.[0] as View | undefined) ?? "today";
+}
+
+const CLIMB_TAB_KEY = "daymark-climb-tab";
+
+function readClimbTab() {
+  return readStorage(CLIMB_TAB_KEY) === "finger" ? "finger" as const : "boulder" as const;
 }
 
 const MIGRATION_NOTE = "Die Datenbank-Migration 004 fehlt noch. Eigene Habits, Stimmung, Notizen und Termine bleiben bis dahin nur auf diesem Gerät.";
@@ -253,6 +273,7 @@ export default function Home() {
     loadAndMigrateCloudHistory(user.id, controller.signal)
       .then(() => loadGymCloud(user.id, controller.signal))
       .then(() => loadFingerCloud(user.id, controller.signal))
+      .then(() => loadBoulderCloud(user.id, controller.signal))
       .then(() => loadFinanceCloud(user.id, controller.signal))
       .then(() => {
         if (cancelled) return;
@@ -341,6 +362,7 @@ export default function Home() {
       clearLocalCloudCopy();
       clearGymLocal();
       clearFingerLocal();
+      clearBoulderLocal();
       clearFinanceLocal();
     } catch (error) {
       setCloudError(error instanceof Error ? error.message : "Abmelden fehlgeschlagen.");
@@ -365,6 +387,9 @@ export default function Home() {
   const gym = useMemo(() => JSON.parse(gymSnapshot) as GymSnapshot, [gymSnapshot]);
   const fingerSnapshot = useSyncExternalStore(subscribeToChanges, getFingerSnapshot, () => emptyFingerSnapshot);
   const finger = useMemo(() => JSON.parse(fingerSnapshot) as FingerSnapshot, [fingerSnapshot]);
+  const climbTab = useSyncExternalStore(subscribeToChanges, readClimbTab, () => "boulder" as const);
+  const boulderSnapshot = useSyncExternalStore(subscribeToChanges, getBoulderSnapshot, () => emptyBoulderSnapshot);
+  const boulder = useMemo(() => JSON.parse(boulderSnapshot) as BoulderSnapshot, [boulderSnapshot]);
   const finance = useSyncExternalStore(subscribeToFinance, getFinanceSnapshot, getServerFinanceSnapshot);
   const gymExercises = useMemo(() => [...builtInExercises, ...gym.customExercises], [gym.customExercises]);
   const gymNote = !user || !gym.cloudChecked ? null : !gym.cloudReady ? "005" as const : !gym.v6Ready ? "006" as const : null;
@@ -563,6 +588,19 @@ export default function Home() {
     watchCloudWrite(deleteSession(id));
   }
 
+  function saveBoulder(session: BoulderSession) {
+    watchCloudWrite(saveBoulderSession(session));
+  }
+
+  function removeBoulder(id: string) {
+    watchCloudWrite(deleteBoulderSession(id));
+  }
+
+  function changeClimbTab(next: "boulder" | "finger") {
+    writeStorage(CLIMB_TAB_KEY, next);
+    notifyChange();
+  }
+
   function retryCloudSync() {
     if (!user) return;
     setCloudError("");
@@ -752,13 +790,32 @@ export default function Home() {
         )}
 
         {view === "finger" && (
-          <FingerView
-            sessions={finger.sessions}
-            todayKey={todayKey}
-            migrationNote={Boolean(user && finger.cloudChecked && !finger.cloudReady)}
-            onSave={saveFingerSession}
-            onDelete={removeFingerSession}
-          />
+          <div className="grid gap-4">
+            <SegmentedControl
+              label="Klettern"
+              value={climbTab}
+              options={[["boulder", "Bouldern"], ["finger", "Fingerboard"]] as const}
+              onChange={changeClimbTab}
+              className="justify-self-start"
+            />
+            {climbTab === "boulder" ? (
+              <BoulderView
+                sessions={boulder.sessions}
+                todayKey={todayKey}
+                migrationNote={Boolean(user && boulder.cloudChecked && !boulder.cloudReady)}
+                onSave={saveBoulder}
+                onDelete={removeBoulder}
+              />
+            ) : (
+              <FingerView
+                sessions={finger.sessions}
+                todayKey={todayKey}
+                migrationNote={Boolean(user && finger.cloudChecked && !finger.cloudReady)}
+                onSave={saveFingerSession}
+                onDelete={removeFingerSession}
+              />
+            )}
+          </div>
         )}
 
         {view === "calendar" && (
