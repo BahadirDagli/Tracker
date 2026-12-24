@@ -1,12 +1,15 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
-import { AlertTriangle, BookmarkPlus, CalendarDays, Check, ChevronDown, Copy, Dumbbell, History, Minus, Pencil, Play, Plus, Repeat, Target, Timer, Trash2, TrendingUp, Trophy, X } from "lucide-react";
+import { AlertTriangle, BookmarkPlus, CalendarDays, Check, ChevronDown, Copy, Dumbbell, History, Hourglass, Layers, Minus, Pencil, Play, Plus, Repeat, Target, Timer, Trash2, TrendingUp, Trophy, X } from "lucide-react";
 import { ExercisePicker } from "@/components/gym/exercise-picker";
 import { CategoryBadge, CategoryPicker, RoutineEditor, SplitSheet } from "@/components/gym/routines";
-import { formatClock, useSecondClock } from "@/components/gym/use-clock";
+import { formatWhen, MuscleRecovery } from "@/components/gym/muscle-recovery";
+import { formatClock, useMinuteClock, useSecondClock } from "@/components/gym/use-clock";
 import { Card, CardHeader, StatTile } from "@/components/ui/card";
-import { formatNumber, formatters, getIsoWeekStart, getIsoWeekValue, parseDateKey } from "@/lib/dates";
+import type { BoulderSession } from "@/lib/boulder";
+import { formatNumber, formatters, parseDateKey } from "@/lib/dates";
+import type { FingerSession } from "@/lib/finger";
 import {
   categoryFromName,
   categoryInfo,
@@ -41,6 +44,7 @@ import {
   type WorkoutExercise,
 } from "@/lib/gym";
 import { readStorage, writeStorage } from "@/lib/local-store";
+import { bestCategory, categoryReadiness, muscleLoads, muscleStates, progressCount, WEEK_TARGET } from "@/lib/muscles";
 import { cn } from "@/lib/utils";
 
 const REST_KEY = "daymark-gym-rest-seconds";
@@ -77,6 +81,8 @@ export function GymView({
   exercises,
   routines,
   split,
+  boulderSessions,
+  fingerSessions,
   todayKey,
   migrationNote,
   calendar,
@@ -92,6 +98,9 @@ export function GymView({
   exercises: GymExercise[];
   routines: GymRoutine[];
   split: WorkoutCategory[];
+  /** Climbing loads forearms, back and biceps too, so it counts for the recovery of the muscles. */
+  boulderSessions: BoulderSession[];
+  fingerSessions: FingerSession[];
   todayKey: string;
   migrationNote: "005" | "006" | null;
   calendar: ReactNode;
@@ -127,10 +136,21 @@ export function GymView({
     }).slice(0, 4);
   }, [finished]);
 
-  const weekStart = getIsoWeekStart(getIsoWeekValue(todayKey)) ?? todayKey;
-  const thisWeek = finished.filter(({ workout }) => workout.dateKey >= weekStart);
-  const weekVolume = thisWeek.reduce((sum, { workout }) => sum + workoutVolume(workout), 0);
   const next = nextInSplit(split, workouts, exerciseMap);
+  const now = useMinuteClock();
+  const loads = useMemo(() => muscleLoads(workouts, exercises, boulderSessions, fingerSessions), [workouts, exercises, boulderSessions, fingerSessions]);
+  const states = useMemo(() => muscleStates(loads, now), [loads, now]);
+  /** Without any stimulus there is nothing to recommend yet. */
+  const hasCycles = states.some((state) => state.current);
+  const best = bestCategory(split, next, states);
+  const nextReadiness = next ? categoryReadiness(next, states) : null;
+  const nextReady = states
+    .filter((state) => state.phase === "fatigue" || state.phase === "recovery")
+    .sort((a, b) => (a.current?.recovered ?? 0) - (b.current?.recovered ?? 0))[0];
+  // Adductors are trained along with the legs and need no weekly target of their own.
+  const targetMuscles = states.filter((state) => state.id !== "adductors");
+  const onTarget = targetMuscles.filter((state) => state.weekSets >= WEEK_TARGET.min);
+  const progress = useMemo(() => progressCount(workouts, exercises, now), [workouts, exercises, now]);
   const nextRoutines = next ? routines.filter((routine) => routine.category === next) : [];
   const nextLast = next ? finished.find(({ category }) => category === next)?.workout : undefined;
   const routineCategories = workoutCategories.filter((category) => routines.some((routine) => routine.category === category.id));
@@ -190,11 +210,35 @@ export function GymView({
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <StatTile tone="accent" label="Diese Woche" value={String(thisWeek.length)} unit={thisWeek.length === 1 ? "Training" : "Trainings"} icon={<Dumbbell size={14} />} />
-            <StatTile label="Volumen Woche" value={formatNumber(weekVolume / 1000, 1)} unit="t" caption="kg × Wdh, ohne Aufwärmen" />
-            <StatTile label="Letztes Training" value={finished[0] ? formatters.dayMonthShort.format(parseDateKey(finished[0].workout.dateKey)) : "—"} caption={finished[0] && <CategoryBadge category={finished[0].category} suggested={finished[0].suggested} />} />
-            <StatTile label="Gesamt" value={String(finished.length)} unit="Trainings" />
+            <StatTile
+              label="Heute am besten"
+              icon={<Target size={14} />}
+              value={!hasCycles ? "—" : best ? categoryInfo(best.category)?.label ?? "—" : "Pause"}
+              caption={!hasCycles ? "noch kein Training" : best ? best.resting.length ? `${best.ready.length} von ${best.ready.length + best.resting.length} Muskeln erholt` : "alle Muskeln erholt" : "alles erholt sich noch"}
+            />
+            <StatTile
+              label="Als Nächstes erholt"
+              icon={<Hourglass size={14} />}
+              value={nextReady ? nextReady.label : hasCycles ? "Alles bereit" : "—"}
+              caption={nextReady?.current ? formatWhen(nextReady.current.recovered, now) : hasCycles ? "kein Muskel braucht Pause" : "noch kein Training"}
+            />
+            <StatTile
+              label="Wochensätze im Ziel"
+              icon={<Layers size={14} />}
+              value={String(onTarget.length)}
+              unit={`von ${targetMuscles.length} Muskeln`}
+              caption={`mindestens ${WEEK_TARGET.min} Sätze in 7 Tagen`}
+            />
+            <StatTile
+              label="Gesteigert"
+              icon={<TrendingUp size={14} />}
+              value={progress.total ? String(progress.improved.length) : "—"}
+              unit={progress.total ? `von ${progress.total} Übungen` : undefined}
+              caption="gegenüber dem Mal davor"
+            />
           </div>
+
+          <MuscleRecovery states={states} now={now} />
 
           <Card aria-labelledby="gym-calendar-heading">
             <CardHeader id="gym-calendar-heading" title="Sportkalender" icon={<CalendarDays size={16} />} subtitle={split.length ? `Split: ${split.map((category) => categoryInfo(category)?.label).join(" → ")}` : "Noch kein Split festgelegt"}>
@@ -209,6 +253,7 @@ export function GymView({
                     <CategoryBadge category={next} />
                     <span className="truncate">{nextRoutines[0]?.name ?? nextLast?.name ?? "Neues Training"}</span>
                   </p>
+                  {nextReadiness && nextReadiness.resting.length > 0 && <p className="mt-0.5 text-xs text-muted">Noch nicht erholt: {nextReadiness.resting.map((state) => state.label).join(", ")}</p>}
                 </div>
                 <button type="button" onClick={startNext} className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-forest px-4 text-sm font-semibold text-forest-contrast hover:bg-forest/90"><Play size={15} />Starten</button>
               </div>

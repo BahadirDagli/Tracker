@@ -9,7 +9,7 @@ export type StackPoint = { key: string; label: string; tooltipLabel: string; val
 const HEIGHT = 180;
 const PAD = { top: 14, right: 8, bottom: 24, left: 36 };
 
-function useWidth() {
+export function useWidth() {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
