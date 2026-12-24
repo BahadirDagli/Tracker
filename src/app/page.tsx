@@ -12,6 +12,7 @@ import { BoulderView } from "@/components/boulder/boulder-view";
 import { FingerView } from "@/components/finger/finger-view";
 import { GymProgressView } from "@/components/gym/gym-progress-view";
 import { GymView } from "@/components/gym/gym-view";
+import { SportCalendar } from "@/components/sport/sport-calendar";
 import { StatsView } from "@/components/stats/stats-view";
 import { TasksView } from "@/components/tasks/tasks-view";
 import { Card, CardHeader, SegmentedControl } from "@/components/ui/card";
@@ -91,6 +92,7 @@ import {
   subscribeToFinance,
 } from "@/lib/finance";
 import { dayProgress } from "@/lib/habit-stats";
+import { sportEntries } from "@/lib/sport";
 import { isOverdue } from "@/lib/tasks";
 import {
   getStoredDays,
@@ -392,6 +394,7 @@ export default function Home() {
   const boulder = useMemo(() => JSON.parse(boulderSnapshot) as BoulderSnapshot, [boulderSnapshot]);
   const finance = useSyncExternalStore(subscribeToFinance, getFinanceSnapshot, getServerFinanceSnapshot);
   const gymExercises = useMemo(() => [...builtInExercises, ...gym.customExercises], [gym.customExercises]);
+  const sports = useMemo(() => sportEntries(gym.workouts, gymExercises, boulder.sessions, finger.sessions), [gym.workouts, gymExercises, boulder.sessions, finger.sessions]);
   const gymNote = !user || !gym.cloudChecked ? null : !gym.cloudReady ? "005" as const : !gym.v6Ready ? "006" as const : null;
   const activeDayKey = selectedDayKey && todayKey && selectedDayKey <= todayKey ? selectedDayKey : todayKey;
   const calendarSelected = calendarDayKey ?? activeDayKey;
@@ -674,6 +677,7 @@ export default function Home() {
     </span>
   );
   const runningWorkout = gym.workouts.some((workout) => !workout.finishedAt);
+  const sportCalendar = <SportCalendar entries={sports} todayKey={todayKey} />;
   const badges = { tasks: overdueCount, gym: runningWorkout && view !== "gym" ? 1 : 0 };
 
   return (
@@ -769,6 +773,7 @@ export default function Home() {
             split={gym.split}
             todayKey={todayKey}
             migrationNote={gymNote}
+            calendar={sportCalendar}
             onSaveWorkout={saveGymWorkout}
             onDeleteWorkout={removeGymWorkout}
             onCreateExercise={createGymExercise}
@@ -803,6 +808,7 @@ export default function Home() {
                 sessions={boulder.sessions}
                 todayKey={todayKey}
                 migrationNote={Boolean(user && boulder.cloudChecked && !boulder.cloudReady)}
+                calendar={sportCalendar}
                 onSave={saveBoulder}
                 onDelete={removeBoulder}
               />
@@ -811,6 +817,7 @@ export default function Home() {
                 sessions={finger.sessions}
                 todayKey={todayKey}
                 migrationNote={Boolean(user && finger.cloudChecked && !finger.cloudReady)}
+                calendar={sportCalendar}
                 onSave={saveFingerSession}
                 onDelete={removeFingerSession}
               />

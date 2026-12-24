@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Check, ChevronDown, Clock, Hand, History, Pause, Play, SkipBack, SkipForward, Square, Trash2, Volume2, VolumeX, X } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { AlertTriangle, CalendarDays, Check, ChevronDown, Clock, Hand, History, Pause, Play, SkipBack, SkipForward, Square, Trash2, Volume2, VolumeX, X } from "lucide-react";
 import { useIntervalTimer } from "@/components/finger/use-interval-timer";
 import { Card, CardHeader, StatTile } from "@/components/ui/card";
 import { formatters, getDateKey, getIsoWeekStart, getIsoWeekValue, parseDateKey } from "@/lib/dates";
@@ -43,12 +43,14 @@ export function FingerView({
   sessions,
   todayKey,
   migrationNote,
+  calendar,
   onSave,
   onDelete,
 }: {
   sessions: FingerSession[];
   todayKey: string;
   migrationNote: boolean;
+  calendar: ReactNode;
   onSave: (session: FingerSession) => void;
   onDelete: (id: string) => void;
 }) {
@@ -87,6 +89,11 @@ export function FingerView({
         <StatTile label="Diese Woche" value={String(weekSessions.length)} unit={weekSessions.length === 1 ? "Workout" : "Workouts"} />
         <StatTile label="Unter Spannung" value={formatTut(weekSessions.reduce((sum, session) => sum + session.hangSeconds, 0))} caption="diese Woche" />
       </div>
+
+      <Card aria-labelledby="finger-calendar">
+        <CardHeader id="finger-calendar" title="Sportkalender" icon={<CalendarDays size={18} />} />
+        {calendar}
+      </Card>
 
       <div className="grid items-start gap-4 lg:grid-cols-2">
         {fingerWorkouts.map((workout) => {
