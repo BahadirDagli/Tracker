@@ -1,12 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, BookmarkPlus, CalendarDays, Check, ChevronDown, Copy, Dumbbell, History, Minus, Pencil, Play, Plus, Repeat, Target, Timer, Trash2, TrendingUp, Trophy, X } from "lucide-react";
 import { ExercisePicker } from "@/components/gym/exercise-picker";
 import { CategoryBadge, CategoryPicker, RoutineEditor, SplitSheet } from "@/components/gym/routines";
 import { formatClock, useSecondClock } from "@/components/gym/use-clock";
 import { Card, CardHeader, StatTile } from "@/components/ui/card";
-import { formatNumber, formatters, getDateKey, getIsoWeekStart, getIsoWeekValue, parseDateKey } from "@/lib/dates";
+import { formatNumber, formatters, getIsoWeekStart, getIsoWeekValue, parseDateKey } from "@/lib/dates";
 import {
   categoryFromName,
   categoryInfo,
@@ -72,14 +72,6 @@ export function GymNote({ level }: { level: "005" | "006" }) {
   );
 }
 
-const weekdayLetters = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
-
-function shiftKey(dateKey: string, days: number) {
-  const date = parseDateKey(dateKey);
-  date.setDate(date.getDate() + days);
-  return getDateKey(date);
-}
-
 export function GymView({
   workouts,
   exercises,
@@ -87,6 +79,7 @@ export function GymView({
   split,
   todayKey,
   migrationNote,
+  calendar,
   onSaveWorkout,
   onDeleteWorkout,
   onCreateExercise,
@@ -101,6 +94,7 @@ export function GymView({
   split: WorkoutCategory[];
   todayKey: string;
   migrationNote: "005" | "006" | null;
+  calendar: ReactNode;
   onSaveWorkout: (workout: GymWorkout, immediate?: boolean) => void;
   onDeleteWorkout: (id: string) => void;
   onCreateExercise: (exercise: GymExercise) => void;
@@ -134,7 +128,6 @@ export function GymView({
   }, [finished]);
 
   const weekStart = getIsoWeekStart(getIsoWeekValue(todayKey)) ?? todayKey;
-  const weekDays = Array.from({ length: 7 }, (_, index) => shiftKey(weekStart, index));
   const thisWeek = finished.filter(({ workout }) => workout.dateKey >= weekStart);
   const weekVolume = thisWeek.reduce((sum, { workout }) => sum + workoutVolume(workout), 0);
   const next = nextInSplit(split, workouts, exerciseMap);
@@ -203,26 +196,11 @@ export function GymView({
             <StatTile label="Gesamt" value={String(finished.length)} unit="Trainings" />
           </div>
 
-          <Card aria-labelledby="gym-week-heading">
-            <CardHeader id="gym-week-heading" title="Deine Woche" icon={<CalendarDays size={16} />} subtitle={split.length ? `Split: ${split.map((category) => categoryInfo(category)?.label).join(" → ")}` : "Noch kein Split festgelegt"}>
+          <Card aria-labelledby="gym-calendar-heading">
+            <CardHeader id="gym-calendar-heading" title="Sportkalender" icon={<CalendarDays size={16} />} subtitle={split.length ? `Split: ${split.map((category) => categoryInfo(category)?.label).join(" → ")}` : "Noch kein Split festgelegt"}>
               <button type="button" onClick={() => setSplitOpen(true)} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line px-3 py-1.5 text-xs font-medium text-forest hover:bg-surface-2"><Repeat size={13} />{split.length ? "Split ändern" : "Split wählen"}</button>
             </CardHeader>
-            <ol className="grid grid-cols-7 gap-1.5">
-              {weekDays.map((key, index) => {
-                const done = finished.filter(({ workout }) => workout.dateKey === key);
-                const isToday = key === todayKey;
-                return (
-                  <li key={key} className={cn("flex min-h-16 flex-col items-center gap-1 rounded-xl px-0.5 py-2", isToday ? "bg-sage" : "bg-surface-2")}>
-                    <span className={cn("text-[11px] font-semibold", isToday ? "text-forest" : "text-muted")}>{weekdayLetters[index]}</span>
-                    {done.length ? done.map(({ workout, category }) => (
-                      <span key={workout.id} title={workout.name} className="w-full truncate rounded-md px-0.5 text-center text-[10px] font-semibold text-white" style={{ background: categoryInfo(category)?.color ?? "var(--muted)" }}>
-                        {categoryInfo(category)?.label.slice(0, 4) ?? "•"}
-                      </span>
-                    )) : <span className="text-[11px] text-muted/60">–</span>}
-                  </li>
-                );
-              })}
-            </ol>
+            {calendar}
             {next && (
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line px-4 py-3">
                 <div className="min-w-0">

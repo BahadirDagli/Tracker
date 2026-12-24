@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { AlertTriangle, BarChart3, Gauge, History, Mountain, Pencil, Plus, Target, Trash2, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { AlertTriangle, BarChart3, CalendarDays, Gauge, History, Mountain, Pencil, Plus, Target, Trash2, X } from "lucide-react";
 import { MetricChart, type ChartPoint } from "@/components/charts/metric-chart";
 import { Card, CardHeader, SegmentedControl, Sheet, StatTile } from "@/components/ui/card";
 import { formatNumber, formatters, getDateKey, getIsoWeekStart, getIsoWeekValue, parseDateKey } from "@/lib/dates";
@@ -51,12 +51,14 @@ export function BoulderView({
   sessions,
   todayKey,
   migrationNote,
+  calendar,
   onSave,
   onDelete,
 }: {
   sessions: BoulderSession[];
   todayKey: string;
   migrationNote: boolean;
+  calendar: ReactNode;
   onSave: (session: BoulderSession) => void;
   onDelete: (id: string) => void;
 }) {
@@ -110,6 +112,11 @@ export function BoulderView({
         <StatTile label="Flash-Grad" value={flashGrade ?? "—"} caption="letzte 8 Wochen" />
         <StatTile label="Last" value={String(weekSessions.reduce((sum, session) => sum + sessionLoad(session), 0))} caption="Min × RPE, diese Woche" />
       </div>
+
+      <Card aria-labelledby="boulder-calendar">
+        <CardHeader id="boulder-calendar" title="Sportkalender" icon={<CalendarDays size={18} />} />
+        {calendar}
+      </Card>
 
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <Card aria-labelledby="boulder-next">
