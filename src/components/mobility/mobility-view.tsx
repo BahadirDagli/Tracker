@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, CalendarDays, Check, ChevronDown, Clock, History, PersonStanding, Play, Square, Trash2, X } from "lucide-react";
+import { StretchFigure } from "@/components/mobility/stretch-figure";
 import { RunnerOverlay } from "@/components/timer/runner-overlay";
 import { useIntervalTimer } from "@/components/timer/use-interval-timer";
 import { Card, CardHeader, StatTile } from "@/components/ui/card";
@@ -26,6 +27,15 @@ function formatMinutes(seconds: number) {
 
 function describe(exercise: MobilityExercise, rep: number) {
   return { heading: exercise.perSide ? `${exercise.name}, ${rep === 1 ? "links" : "rechts"}` : exercise.name, detail: exercise.cue };
+}
+
+function illustrate(exercise: MobilityExercise, rep: number) {
+  return (
+    <figure className="w-full rounded-3xl bg-surface px-4 pb-2 pt-3 text-ink shadow-card">
+      <StretchFigure id={exercise.id} label={exercise.name} side={exercise.perSide ? rep === 1 ? "left" : "right" : undefined} className="h-[min(12rem,24dvh)]" />
+      <figcaption className="mt-1 text-[11px] text-muted"><i className="mr-1.5 inline-block size-2 rounded-full bg-[#e8590c]" />Hier zieht es: {exercise.target}</figcaption>
+    </figure>
+  );
 }
 
 export function MobilityView({
@@ -130,6 +140,7 @@ export function MobilityView({
           phases={timer.phases}
           phaseLabels={phaseLabels}
           describe={describe}
+          illustrate={illustrate}
           countLabel="Dehnung"
           repLabel="Seite"
           stopHint="Du kannst die bisherigen Dehnungen danach speichern oder verwerfen."
@@ -163,14 +174,15 @@ function RoutineDetails({ routine }: { routine: MobilityRoutine }) {
     <div className="mt-3 grid gap-3 rounded-2xl bg-surface-2 p-3 text-sm">
       <ol className="grid gap-3">
         {routine.exercises.map((exercise) => (
-          <li key={exercise.name} className="flex items-start justify-between gap-3">
-            <span className="min-w-0">
+          <li key={exercise.name} className="flex items-start gap-3">
+            <div className="w-20 shrink-0 text-center text-xs tabular-nums text-muted">
+              <StretchFigure id={exercise.id} label={exercise.name} still className="mb-1 h-15 rounded-xl bg-surface p-1 text-ink" />
+              {exercise.hangSeconds} s{exercise.perSide && " pro Seite"}
+            </div>
+            <span className="min-w-0 flex-1">
               <span className="block font-medium text-ink">{exercise.name}</span>
               <span className="block text-xs font-medium text-forest">{exercise.target}</span>
               <span className="mt-0.5 block text-xs text-muted">{exercise.cue}</span>
-            </span>
-            <span className="shrink-0 text-right text-xs tabular-nums text-muted">
-              {exercise.hangSeconds} s{exercise.perSide && <span className="block">pro Seite</span>}
             </span>
           </li>
         ))}

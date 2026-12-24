@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pause, Play, SkipBack, SkipForward, Square, Volume2, VolumeX } from "lucide-react";
 import { hangCount, type IntervalPlan, type Phase, type PhaseKind, type RunState } from "@/lib/finger";
 import { cn } from "@/lib/utils";
@@ -12,6 +12,7 @@ export function RunnerOverlay<E extends IntervalPlan["exercises"][number]>({
   phases,
   phaseLabels,
   describe,
+  illustrate,
   countLabel,
   repLabel = "Wdh",
   stopHint,
@@ -29,6 +30,8 @@ export function RunnerOverlay<E extends IntervalPlan["exercises"][number]>({
   phases: Phase[];
   phaseLabels: Record<PhaseKind, string>;
   describe: (exercise: E, rep: number) => { heading: string; detail: string };
+  /** Drawing of the exercise, shown between its name and the clock. */
+  illustrate?: (exercise: E, rep: number) => ReactNode;
   countLabel: string;
   repLabel?: string;
   stopHint: string;
@@ -67,15 +70,17 @@ export function RunnerOverlay<E extends IntervalPlan["exercises"][number]>({
         </button>
       </div>
 
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center gap-6 px-6 text-center">
+      <div className={cn("mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center px-6 text-center", illustrate ? "gap-4" : "gap-6")}>
         <div>
           <p className="text-sm font-semibold uppercase tracking-[0.2em] opacity-80">{phaseLabels[phase.kind]}</p>
           <p className="mt-2 text-xl font-semibold">{phase.kind === "hang" ? heading : `Als Nächstes: ${heading}`}</p>
           <p className="mt-1 text-sm opacity-75">{detail}</p>
         </div>
 
+        {illustrate?.(workout.exercises[shown.exerciseIndex], shown.rep)}
+
         <p role="timer" aria-live="off" className="font-semibold tabular-nums leading-none tracking-tight">
-          <span className="text-[6.5rem] sm:text-[8rem]">{String(Math.floor(seconds / 60)).padStart(2, "0")}:{String(seconds % 60).padStart(2, "0")}</span>
+          <span className={illustrate ? "text-[5rem]" : "text-[6.5rem] sm:text-[8rem]"}>{String(Math.floor(seconds / 60)).padStart(2, "0")}:{String(seconds % 60).padStart(2, "0")}</span>
           <span className="text-4xl opacity-70">{tenths}</span>
         </p>
 
@@ -83,7 +88,7 @@ export function RunnerOverlay<E extends IntervalPlan["exercises"][number]>({
           <div className="h-full rounded-full bg-current opacity-80" style={{ width: `${Math.max(0, Math.min(1, progress)) * 100}%` }} />
         </div>
 
-        <div className="grid w-full grid-cols-3 gap-2 rounded-2xl bg-black/5 p-3 dark:bg-white/5">
+        <div className={cn("grid w-full grid-cols-3 gap-2 rounded-2xl bg-black/5 p-3 dark:bg-white/5", illustrate && "[@media(max-height:780px)]:hidden")}>
           <Counter label="Übung" value={phase.exerciseIndex + 1} total={workout.exercises.length} />
           <Counter label="Satz" value={phase.set} total={exercise.sets} />
           <Counter label={repLabel} value={phase.rep} total={exercise.reps} />
