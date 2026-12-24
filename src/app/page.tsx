@@ -771,6 +771,8 @@ export default function Home() {
             exercises={gymExercises}
             routines={gym.routines}
             split={gym.split}
+            boulderSessions={boulder.sessions}
+            fingerSessions={finger.sessions}
             todayKey={todayKey}
             migrationNote={gymNote}
             calendar={sportCalendar}
