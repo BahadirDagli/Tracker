@@ -13,5 +13,9 @@ Alle Dateien in `migrations/` im Supabase **SQL Editor** in aufsteigender Reihen
 | `007_finger_training.sql` | Fingerboard-Einheiten (`finger_sessions`) |
 | `008_todo_tickets.sql` | Aufgaben als Tickets: Status, Priorität, Beschreibung, Labels, Ticket-Nummer und Aufgaben ohne Datum (Backlog) |
 | `009_sleep_quality.sql` | Schlafbewertung pro Tag (`sleep_quality`, 1–5) |
+| `010_finance.sql` | Finanzen: Buchungen (`finance_transactions`) und Konten, Kategorien, Regeln (`finance_items`) |
+| `011_finance_budget_month.sql` | Buchungen einem anderen Monat zuordnen |
+| `012_bouldering.sql` | Boulder-Einheiten (`boulder_sessions`) |
+| `013_mobility.sql` | Mobility-Einheiten (`mobility_sessions`) |
 
 Neue Änderungen bekommen eine neue Datei mit der nächsten Nummer, statt eine bestehende Datei zu kopieren.

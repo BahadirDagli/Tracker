@@ -12,6 +12,7 @@ import { BoulderView } from "@/components/boulder/boulder-view";
 import { FingerView } from "@/components/finger/finger-view";
 import { GymProgressView } from "@/components/gym/gym-progress-view";
 import { GymView } from "@/components/gym/gym-view";
+import { MobilityView } from "@/components/mobility/mobility-view";
 import { SportCalendar } from "@/components/sport/sport-calendar";
 import { StatsView } from "@/components/stats/stats-view";
 import { TasksView } from "@/components/tasks/tasks-view";
@@ -84,6 +85,14 @@ import {
   type BoulderSnapshot,
 } from "@/lib/boulder";
 import {
+  MOBILITY_HABIT_ID,
+  emptyMobilitySnapshot,
+  getMobilitySnapshot,
+  mobilityStore,
+  type MobilitySession,
+  type MobilitySnapshot,
+} from "@/lib/mobility";
+import {
   clearFinanceLocal,
   ensureFinanceDefaults,
   getFinanceSnapshot,
@@ -133,8 +142,11 @@ function viewFromHash(): View {
 
 const CLIMB_TAB_KEY = "daymark-climb-tab";
 
-function readClimbTab() {
-  return readStorage(CLIMB_TAB_KEY) === "finger" ? "finger" as const : "boulder" as const;
+type ClimbTab = "boulder" | "finger" | "mobility";
+
+function readClimbTab(): ClimbTab {
+  const saved = readStorage(CLIMB_TAB_KEY);
+  return saved === "finger" || saved === "mobility" ? saved : "boulder";
 }
 
 const MIGRATION_NOTE = "Die Datenbank-Migration 004 fehlt noch. Eigene Habits, Stimmung, Notizen und Termine bleiben bis dahin nur auf diesem Gerät.";
@@ -276,6 +288,7 @@ export default function Home() {
       .then(() => loadGymCloud(user.id, controller.signal))
       .then(() => loadFingerCloud(user.id, controller.signal))
       .then(() => loadBoulderCloud(user.id, controller.signal))
+      .then(() => mobilityStore.load(user.id, controller.signal))
       .then(() => loadFinanceCloud(user.id, controller.signal))
       .then(() => {
         if (cancelled) return;
@@ -365,6 +378,7 @@ export default function Home() {
       clearGymLocal();
       clearFingerLocal();
       clearBoulderLocal();
+      mobilityStore.clear();
       clearFinanceLocal();
     } catch (error) {
       setCloudError(error instanceof Error ? error.message : "Abmelden fehlgeschlagen.");
@@ -390,11 +404,13 @@ export default function Home() {
   const fingerSnapshot = useSyncExternalStore(subscribeToChanges, getFingerSnapshot, () => emptyFingerSnapshot);
   const finger = useMemo(() => JSON.parse(fingerSnapshot) as FingerSnapshot, [fingerSnapshot]);
   const climbTab = useSyncExternalStore(subscribeToChanges, readClimbTab, () => "boulder" as const);
+  const mobilitySnapshot = useSyncExternalStore(subscribeToChanges, getMobilitySnapshot, () => emptyMobilitySnapshot);
+  const mobility = useMemo(() => JSON.parse(mobilitySnapshot) as MobilitySnapshot, [mobilitySnapshot]);
   const boulderSnapshot = useSyncExternalStore(subscribeToChanges, getBoulderSnapshot, () => emptyBoulderSnapshot);
   const boulder = useMemo(() => JSON.parse(boulderSnapshot) as BoulderSnapshot, [boulderSnapshot]);
   const finance = useSyncExternalStore(subscribeToFinance, getFinanceSnapshot, getServerFinanceSnapshot);
   const gymExercises = useMemo(() => [...builtInExercises, ...gym.customExercises], [gym.customExercises]);
-  const sports = useMemo(() => sportEntries(gym.workouts, gymExercises, boulder.sessions, finger.sessions), [gym.workouts, gymExercises, boulder.sessions, finger.sessions]);
+  const sports = useMemo(() => sportEntries(gym.workouts, gymExercises, boulder.sessions, finger.sessions, mobility.sessions), [gym.workouts, gymExercises, boulder.sessions, finger.sessions, mobility.sessions]);
   const gymNote = !user || !gym.cloudChecked ? null : !gym.cloudReady ? "005" as const : !gym.v6Ready ? "006" as const : null;
   const activeDayKey = selectedDayKey && todayKey && selectedDayKey <= todayKey ? selectedDayKey : todayKey;
   const calendarSelected = calendarDayKey ?? activeDayKey;
@@ -576,15 +592,28 @@ export default function Home() {
     if (view === "finance" && historyLoaded && (finance.cloudChecked || !user)) void ensureFinanceDefaults().catch(() => undefined);
   }, [view, historyLoaded, finance.cloudChecked, user]);
 
+  /** Ticks a habit for a day unless it is already done. */
+  function completeHabit(dateKey: string, habitId: string) {
+    const done = getStoredDays()[dateKey] ?? [];
+    if (done.includes(habitId)) return;
+    saveCompleted(dateKey, [...done, habitId]);
+    watchCloudWrite(syncCloudDay(dateKey));
+  }
+
   function saveFingerSession(session: FingerSession) {
     watchCloudWrite(saveSession(session));
     if (!session.completed) return;
     ensureFingerHabit();
-    const done = getStoredDays()[session.dateKey] ?? [];
-    if (!done.includes(FINGER_HABIT_ID)) {
-      saveCompleted(session.dateKey, [...done, FINGER_HABIT_ID]);
-      watchCloudWrite(syncCloudDay(session.dateKey));
-    }
+    completeHabit(session.dateKey, FINGER_HABIT_ID);
+  }
+
+  function saveMobilitySession(session: MobilitySession) {
+    watchCloudWrite(mobilityStore.save(session));
+    if (session.completed) completeHabit(session.dateKey, MOBILITY_HABIT_ID);
+  }
+
+  function removeMobilitySession(id: string) {
+    watchCloudWrite(mobilityStore.remove(id));
   }
 
   function removeFingerSession(id: string) {
@@ -599,7 +628,7 @@ export default function Home() {
     watchCloudWrite(deleteBoulderSession(id));
   }
 
-  function changeClimbTab(next: "boulder" | "finger") {
+  function changeClimbTab(next: ClimbTab) {
     writeStorage(CLIMB_TAB_KEY, next);
     notifyChange();
   }
@@ -801,7 +830,7 @@ export default function Home() {
             <SegmentedControl
               label="Klettern"
               value={climbTab}
-              options={[["boulder", "Bouldern"], ["finger", "Fingerboard"]] as const}
+              options={[["boulder", "Bouldern"], ["finger", "Fingerboard"], ["mobility", "Mobility"]] as const}
               onChange={changeClimbTab}
               className="justify-self-start"
             />
@@ -813,6 +842,15 @@ export default function Home() {
                 calendar={sportCalendar}
                 onSave={saveBoulder}
                 onDelete={removeBoulder}
+              />
+            ) : climbTab === "mobility" ? (
+              <MobilityView
+                sessions={mobility.sessions}
+                todayKey={todayKey}
+                migrationNote={Boolean(user && mobility.cloudChecked && !mobility.cloudReady)}
+                calendar={sportCalendar}
+                onSave={saveMobilitySession}
+                onDelete={removeMobilitySession}
               />
             ) : (
               <FingerView
