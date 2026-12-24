@@ -11,7 +11,10 @@ import { createSessionStore, type SessionSnapshot } from "@/lib/session-store";
 /* Routines                                                            */
 /* ------------------------------------------------------------------ */
 
+export type StretchId = "squat" | "calf" | "hipFlexor" | "hamstring" | "pigeon" | "ninety" | "frog";
+
 type Stretch = {
+  id: StretchId;
   name: string;
   /** What it stretches. */
   target: string;
@@ -32,14 +35,14 @@ export type MobilityRoutine = Omit<IntervalPlan, "exercises"> & {
 };
 
 const stretches = {
-  squat: { name: "Tiefe Hocke", target: "Hüfte und Sprunggelenke", perSide: false, cue: "Füße schulterbreit, Fersen am Boden, Brust aufrecht. Halte dich bei Bedarf irgendwo fest." },
-  calf: { name: "Wade an der Wand", target: "Waden und Sprunggelenk", perSide: true, cue: "Hände an die Wand, hinteres Bein gestreckt, Ferse fest am Boden. Hüfte nach vorn schieben." },
-  hipFlexor: { name: "Hüftbeuger im Kniestand", target: "Hüftbeuger und Quadrizeps", perSide: true, cue: "Hinteres Knie am Boden, Po anspannen, Hüfte nach vorn. Mehr Zug: hinteren Fuß zum Po ziehen." },
-  hamstring: { name: "Beinrückseite", target: "Beinbeuger", perSide: true, cue: "Ein Bein gestreckt nach vorn, Ferse aufgestellt. Mit geradem Rücken aus der Hüfte vorbeugen." },
-  pigeon: { name: "Taube", target: "Po und Außenrotatoren", perSide: true, cue: "Vorderes Bein angewinkelt vor dir, hinteres lang. Zieht es im Knie, mach die Figur 4 in Rückenlage." },
-  ninety: { name: "90/90-Sitz", target: "Hüftrotation", perSide: true, cue: "Beide Knie im rechten Winkel, eines vorn, eines seitlich. Aufrecht über das vordere Schienbein lehnen." },
-  frog: { name: "Frosch", target: "Adduktoren", perSide: false, cue: "Auf die Unterarme, Knie weit auseinander, Schienbeine parallel. Po langsam nach hinten schieben." },
-} satisfies Record<string, Stretch>;
+  squat: { id: "squat", name: "Tiefe Hocke", target: "Hüfte und Sprunggelenke", perSide: false, cue: "Füße schulterbreit, Fersen am Boden, Brust aufrecht. Halte dich bei Bedarf irgendwo fest." },
+  calf: { id: "calf", name: "Wade an der Wand", target: "Waden und Sprunggelenk", perSide: true, cue: "Hände an die Wand, hinteres Bein gestreckt, Ferse fest am Boden. Hüfte nach vorn schieben." },
+  hipFlexor: { id: "hipFlexor", name: "Hüftbeuger im Kniestand", target: "Hüftbeuger und Quadrizeps", perSide: true, cue: "Hinteres Knie am Boden, Po anspannen, Hüfte nach vorn. Mehr Zug: hinteren Fuß zum Po ziehen." },
+  hamstring: { id: "hamstring", name: "Beinrückseite", target: "Beinbeuger", perSide: true, cue: "Ein Bein gestreckt nach vorn, Ferse aufgestellt. Mit geradem Rücken aus der Hüfte vorbeugen." },
+  pigeon: { id: "pigeon", name: "Taube", target: "Po und Außenrotatoren", perSide: true, cue: "Vorderes Bein angewinkelt vor dir, hinteres lang. Zieht es im Knie, mach die Figur 4 in Rückenlage." },
+  ninety: { id: "ninety", name: "90/90-Sitz", target: "Hüftrotation", perSide: true, cue: "Beide Knie im rechten Winkel, eines vorn, eines seitlich. Aufrecht über das vordere Schienbein lehnen." },
+  frog: { id: "frog", name: "Frosch", target: "Adduktoren", perSide: false, cue: "Auf die Unterarme, Knie weit auseinander, Schienbeine parallel. Po langsam nach hinten schieben." },
+} satisfies Record<StretchId, Stretch>;
 
 function hold(stretch: Stretch, seconds: number): MobilityExercise {
   return { ...stretch, sets: 1, reps: stretch.perSide ? 2 : 1, hangSeconds: seconds, restRepSeconds: stretch.perSide ? 5 : 0, restSetSeconds: 0 };
