@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { buildPhases, fingerWorkoutById, readRunState, writeRunState, type Phase, type RunState } from "@/lib/finger";
+import { buildPhases, readRunState, writeRunState, type IntervalPlan, type Phase, type RunState } from "@/lib/finger";
 import { readStorage, writeStorage } from "@/lib/local-store";
 
 const MUTE_KEY = "daymark-finger-muted";
@@ -95,7 +95,8 @@ function advance(state: RunState, phases: Phase[], now: number): { state: RunSta
   return { state: next, changed };
 }
 
-export function useIntervalTimer() {
+/** `runKey` and `findWorkout` must be stable (module-level) values. */
+export function useIntervalTimer<W extends IntervalPlan>(runKey: string, findWorkout: (id: string) => W | null) {
   const [run, setRunState] = useState<RunState | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [muted, setMuted] = useState(false);
@@ -103,24 +104,24 @@ export function useIntervalTimer() {
 
   useEffect(() => {
     // Restore a workout that was running before a reload; it continues paused.
-    const saved = readRunState();
+    const saved = readRunState(runKey, findWorkout);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage is only readable after mount
     setMuted(readStorage(MUTE_KEY) === "1");
     if (saved && !saved.finishedAt && saved.endsAt !== null) {
       const remainingMs = Math.max(0, saved.endsAt - Date.now());
-      setRunState(remainingMs > 0 ? { ...saved, endsAt: null, remainingMs } : advance(saved, buildPhases(fingerWorkoutById(saved.workoutId)!), Date.now()).state);
+      setRunState(remainingMs > 0 ? { ...saved, endsAt: null, remainingMs } : advance(saved, buildPhases(findWorkout(saved.workoutId)!), Date.now()).state);
     } else {
       setRunState(saved);
     }
-  }, []);
+  }, [runKey, findWorkout]);
 
   const setRun = useCallback((next: RunState | null) => {
-    writeRunState(next);
+    writeRunState(runKey, next);
     setRunState(next);
-  }, []);
+  }, [runKey]);
 
   const workoutId = run?.workoutId ?? null;
-  const workout = useMemo(() => workoutId ? fingerWorkoutById(workoutId) : null, [workoutId]);
+  const workout = useMemo(() => workoutId ? findWorkout(workoutId) : null, [workoutId, findWorkout]);
   const phases = useMemo(() => workout ? buildPhases(workout) : [], [workout]);
   const running = Boolean(run && run.endsAt !== null && !run.finishedAt);
 
@@ -153,7 +154,7 @@ export function useIntervalTimer() {
   }, [now, run, workout, phases, muted, setRun]);
 
   const start = useCallback((workoutId: string) => {
-    const target = fingerWorkoutById(workoutId);
+    const target = findWorkout(workoutId);
     if (!target) return;
     unlockAudio();
     const first = buildPhases(target)[0];
@@ -161,7 +162,7 @@ export function useIntervalTimer() {
     lastCue.current = "";
     setNow(current);
     setRun({ workoutId, startedAt: new Date(current).toISOString(), phaseIndex: 0, endsAt: current + first.seconds * 1000, remainingMs: first.seconds * 1000, doneHangs: [], finishedAt: null });
-  }, [setRun]);
+  }, [setRun, findWorkout]);
 
   const togglePause = useCallback(() => {
     if (!run || run.finishedAt) return;

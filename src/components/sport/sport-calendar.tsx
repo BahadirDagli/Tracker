@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, useSyncExternalStore } from "react";
-import { ChevronLeft, ChevronRight, Dumbbell, Hand, Mountain, type LucideIcon } from "lucide-react";
+import { ChevronLeft, ChevronRight, Dumbbell, Hand, Mountain, PersonStanding, type LucideIcon } from "lucide-react";
 import { monthGridRange } from "@/components/calendar/calendar-view";
 import { SegmentedControl } from "@/components/ui/card";
 import { formatIsoWeek, formatters, getDateKey, getIsoWeekStart, getIsoWeekValue, getMonthKey, parseDateKey } from "@/lib/dates";
@@ -14,7 +14,7 @@ const MAX_CHIPS = 4;
 
 type Range = "week" | "month";
 
-const kindIcons: Record<SportKind, LucideIcon> = { gym: Dumbbell, boulder: Mountain, finger: Hand };
+const kindIcons: Record<SportKind, LucideIcon> = { gym: Dumbbell, boulder: Mountain, finger: Hand, mobility: PersonStanding };
 
 function readRange(): Range {
   return readStorage(RANGE_KEY) === "week" ? "week" : "month";

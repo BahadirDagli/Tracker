@@ -116,6 +116,13 @@ export function effortLabel(value: number | null) {
 /* Interval plan                                                       */
 /* ------------------------------------------------------------------ */
 
+/** The timing of a workout; all the interval timer needs. Also used for mobility routines. */
+export type IntervalPlan = {
+  prepSeconds: number;
+  switchSeconds: number;
+  exercises: Pick<FingerExercise, "sets" | "reps" | "hangSeconds" | "restRepSeconds" | "restSetSeconds">[];
+};
+
 export type PhaseKind = "prep" | "hang" | "rest" | "switch";
 
 export type Phase = {
@@ -127,7 +134,7 @@ export type Phase = {
 };
 
 /** Every interval of a workout in order: get ready, hang, rest, … */
-export function buildPhases(workout: FingerWorkout): Phase[] {
+export function buildPhases(workout: IntervalPlan): Phase[] {
   const phases: Phase[] = [];
   workout.exercises.forEach((exercise, exerciseIndex) => {
     const lead = exerciseIndex === 0 ? workout.prepSeconds : workout.switchSeconds;
@@ -145,11 +152,11 @@ export function buildPhases(workout: FingerWorkout): Phase[] {
   return phases;
 }
 
-export function workoutSeconds(workout: FingerWorkout) {
+export function workoutSeconds(workout: IntervalPlan) {
   return buildPhases(workout).reduce((sum, phase) => sum + phase.seconds, 0);
 }
 
-export function hangCount(workout: FingerWorkout) {
+export function hangCount(workout: IntervalPlan) {
   return workout.exercises.reduce((sum, exercise) => sum + exercise.sets * exercise.reps, 0);
 }
 
@@ -170,22 +177,22 @@ export type RunState = {
   finishedAt: string | null;
 };
 
-const RUN_KEY = "daymark-finger-run";
+export const FINGER_RUN_KEY = "daymark-finger-run";
 
-export function readRunState(): RunState | null {
+export function readRunState(key: string, findWorkout: (id: string) => IntervalPlan | null): RunState | null {
   try {
-    const saved = readStorage(RUN_KEY);
+    const saved = readStorage(key);
     if (!saved) return null;
     const value = JSON.parse(saved) as RunState;
-    return value && fingerWorkoutById(value.workoutId) && Array.isArray(value.doneHangs) ? value : null;
+    return value && findWorkout(value.workoutId) && Array.isArray(value.doneHangs) ? value : null;
   } catch {
     return null;
   }
 }
 
-export function writeRunState(state: RunState | null) {
-  if (state) writeStorage(RUN_KEY, JSON.stringify(state));
-  else removeStorage(RUN_KEY);
+export function writeRunState(key: string, state: RunState | null) {
+  if (state) writeStorage(key, JSON.stringify(state));
+  else removeStorage(key);
 }
 
 /* ------------------------------------------------------------------ */
@@ -270,7 +277,7 @@ export function clearFingerLocal() {
   sessionMemory = [];
   fingerCloudReady = false;
   fingerCloudChecked = false;
-  [SESSIONS_KEY, FINGER_USER_KEY, RUN_KEY].forEach(removeStorage);
+  [SESSIONS_KEY, FINGER_USER_KEY, FINGER_RUN_KEY].forEach(removeStorage);
   notifyChange();
 }
 
