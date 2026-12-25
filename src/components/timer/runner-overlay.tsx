@@ -29,7 +29,7 @@ export function RunnerOverlay<E extends IntervalPlan["exercises"][number]>({
   workout: Omit<IntervalPlan, "exercises"> & { name: string; exercises: E[] };
   phases: Phase[];
   phaseLabels: Record<PhaseKind, string>;
-  describe: (exercise: E, rep: number) => { heading: string; detail: string };
+  describe: (exercise: E, rep: number) => { heading: string; detail: string; /** Replaces the label of the hang phase. */ activeLabel?: string };
   /** Drawing of the exercise, shown between its name and the clock. */
   illustrate?: (exercise: E, rep: number) => ReactNode;
   countLabel: string;
@@ -50,7 +50,7 @@ export function RunnerOverlay<E extends IntervalPlan["exercises"][number]>({
   const upcoming = phases.slice(run.phaseIndex + 1).find((entry) => entry.kind === "hang");
   // Between two holds, show what comes next so there is time to get into position.
   const shown = phase.kind === "hang" ? phase : upcoming ?? phase;
-  const { heading, detail } = describe(workout.exercises[shown.exerciseIndex], shown.rep);
+  const { heading, detail, activeLabel } = describe(workout.exercises[shown.exerciseIndex], shown.rep);
   const seconds = Math.floor(remainingMs / 1000);
   const tenths = Math.floor((remainingMs % 1000) / 100);
   const progress = 1 - remainingMs / (phase.seconds * 1000);
@@ -72,7 +72,7 @@ export function RunnerOverlay<E extends IntervalPlan["exercises"][number]>({
 
       <div className={cn("mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center px-6 text-center", illustrate ? "gap-4" : "gap-6")}>
         <div>
-          <p className="text-sm font-semibold uppercase tracking-[0.2em] opacity-80">{phaseLabels[phase.kind]}</p>
+          <p className="text-sm font-semibold uppercase tracking-[0.2em] opacity-80">{(phase.kind === "hang" && activeLabel) || phaseLabels[phase.kind]}</p>
           <p className="mt-2 text-xl font-semibold">{phase.kind === "hang" ? heading : `Als Nächstes: ${heading}`}</p>
           <p className="mt-1 text-sm opacity-75">{detail}</p>
         </div>

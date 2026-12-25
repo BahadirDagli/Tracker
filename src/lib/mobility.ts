@@ -11,16 +11,21 @@ import { createSessionStore, type SessionSnapshot } from "@/lib/session-store";
 /* Routines                                                            */
 /* ------------------------------------------------------------------ */
 
-export type StretchId = "squat" | "calf" | "hipFlexor" | "hamstring" | "pigeon" | "ninety" | "frog";
+export type StretchId =
+  | "squat" | "calf" | "hipFlexor" | "hamstring" | "pigeon" | "ninety" | "frog"
+  | "kneeToWall" | "soleus" | "shinRaise" | "calfRaise" | "wallSit" | "heelBridge" | "figureFour" | "butterfly"
+  | "catCow" | "birdDog";
 
 type Stretch = {
   id: StretchId;
   name: string;
-  /** What it stretches. */
+  /** What it stretches or strengthens. */
   target: string;
   cue: string;
   /** Held once per leg instead of once with both. */
   perSide: boolean;
+  /** Strengthening instead of stretching. */
+  strength?: boolean;
 };
 
 /** One rep is one hold; stretches per side have two reps, left then right. */
@@ -31,6 +36,8 @@ export type MobilityRoutine = Omit<IntervalPlan, "exercises"> & {
   name: string;
   summary: string;
   notes: string[];
+  /** Shown on the card without opening the details. */
+  caution?: string;
   exercises: MobilityExercise[];
 };
 
@@ -42,6 +49,16 @@ const stretches = {
   pigeon: { id: "pigeon", name: "Taube", target: "Po und Außenrotatoren", perSide: true, cue: "Vorderes Bein angewinkelt vor dir, hinteres lang. Zieht es im Knie, mach die Figur 4 in Rückenlage." },
   ninety: { id: "ninety", name: "90/90-Sitz", target: "Hüftrotation", perSide: true, cue: "Beide Knie im rechten Winkel, eines vorn, eines seitlich. Aufrecht über das vordere Schienbein lehnen." },
   frog: { id: "frog", name: "Frosch", target: "Adduktoren", perSide: false, cue: "Auf die Unterarme, Knie weit auseinander, Schienbeine parallel. Po langsam nach hinten schieben." },
+  kneeToWall: { id: "kneeToWall", name: "Knie zur Wand", target: "Sprunggelenk", perSide: true, cue: "Vorderer Fuß knapp vor der Wand, Ferse bleibt unten. Knie langsam über die Zehen zur Wand schieben und wieder zurück." },
+  soleus: { id: "soleus", name: "Tiefe Wade mit gebeugtem Knie", target: "Tiefe Wade (Soleus)", perSide: true, cue: "Schrittstellung, hinteres Knie beugen und nach vorn schieben. Die hintere Ferse bleibt fest am Boden." },
+  shinRaise: { id: "shinRaise", name: "Zehenheben an der Wand", target: "Schienbeinmuskel", perSide: false, strength: true, cue: "Po an die Wand, Füße ein Stück davor. Zehen hochziehen und langsam wieder absenken." },
+  calfRaise: { id: "calfRaise", name: "Langsames Wadenheben", target: "Waden und Achillessehne", perSide: false, strength: true, cue: "Mit beiden Beinen auf die Zehenspitzen, dann in etwa 3 Sekunden absenken. Wand nur zum Balancieren." },
+  wallSit: { id: "wallSit", name: "Halber Wandsitz", target: "Quadrizeps", perSide: false, strength: true, cue: "Rücken an die Wand und nur so tief, wie das Knie ruhig bleibt. Knie zeigen über die Zehen." },
+  heelBridge: { id: "heelBridge", name: "Brücke auf den Fersen", target: "Beinbeuger und Po", perSide: false, strength: true, cue: "Rückenlage, Fersen etwas weiter weg aufstellen, Hüfte heben und halten. Zieht es im Knie, Füße näher zum Po." },
+  figureFour: { id: "figureFour", name: "Figur 4 im Sitzen", target: "Po und Außenrotatoren", perSide: true, cue: "Knöchel auf das andere Knie legen, Fuß anziehen. Mit geradem Rücken vorbeugen, Knie nicht herunterdrücken." },
+  catCow: { id: "catCow", name: "Katze-Kuh", target: "Unterer Rücken", perSide: false, cue: "Vierfüßlerstand. Rücken langsam rund machen und wieder sanft durchhängen lassen, nur so weit es angenehm ist." },
+  birdDog: { id: "birdDog", name: "Bird Dog", target: "Rumpf und unterer Rücken", perSide: true, strength: true, cue: "Vierfüßlerstand. Dieses Bein und den Gegenarm lang ausstrecken, Rücken gerade halten, Becken nicht kippen." },
+  butterfly: { id: "butterfly", name: "Schmetterling", target: "Adduktoren", perSide: false, cue: "Fußsohlen aneinander, aufrecht sitzen, Knie locker sinken lassen. Bei Druck im Knie die Füße weiter weg." },
 } satisfies Record<StretchId, Stretch>;
 
 function hold(stretch: Stretch, seconds: number): MobilityExercise {
@@ -49,6 +66,35 @@ function hold(stretch: Stretch, seconds: number): MobilityExercise {
 }
 
 export const mobilityRoutines: MobilityRoutine[] = [
+  {
+    id: "boulder-daily",
+    name: "Daily Bouldern",
+    summary: "Für tiefe Fersen auf Slabs, belastbare Knie, offene Hüften und einen stabilen unteren Rücken. Dehnen und leichte Kräftigung.",
+    caution: "Alles nur schmerzfrei. Heelhooks pausieren, solange sie im Knie wehtun. Halten die Schmerzen an, lass sie ärztlich oder physiotherapeutisch abklären.",
+    prepSeconds: 10,
+    switchSeconds: 10,
+    notes: [
+      "Am besten nach dem Bouldern oder abends, nicht direkt vor harten Versuchen.",
+      "Ziehen im Muskel ist in Ordnung. Bei stechendem Schmerz oder Schmerz im Gelenk weniger tief gehen oder die Übung überspringen.",
+      "Ist es am nächsten Morgen schlimmer als vorher, die Kräftigung einen Tag auslassen.",
+      "Fortschritt messen: einmal pro Woche den größten Abstand von der großen Zehe zur Wand notieren, bei dem das Knie mit Ferse am Boden noch die Wand berührt.",
+      "Zügig abklären: Knie blockiert, gibt nach oder schwillt an, das Schienbein tut in Ruhe oder an einem Punkt weh, oder die Wade ist geschwollen, warm oder gerötet.",
+      "Rücken: Strahlt der Schmerz ins Bein aus oder kribbelt es dort, zeitnah abklären. Bei Taubheit im Schritt, Schwäche in den Beinen oder Problemen mit Blase oder Darm sofort in die Notaufnahme.",
+    ],
+    exercises: [
+      hold(stretches.catCow, 45),
+      hold(stretches.kneeToWall, 45),
+      hold(stretches.soleus, 60),
+      hold(stretches.shinRaise, 45),
+      hold(stretches.calfRaise, 45),
+      hold(stretches.wallSit, 30),
+      hold(stretches.heelBridge, 40),
+      hold(stretches.birdDog, 30),
+      hold({ ...stretches.hipFlexor, cue: "Weiches Polster unter das hintere Knie, Po anspannen, Hüfte nach vorn. Drückt es im Knie, die Übung überspringen." }, 45),
+      hold(stretches.figureFour, 45),
+      hold(stretches.butterfly, 60),
+    ],
+  },
   {
     id: "lower-body-daily",
     name: "Daily Unterkörper",
