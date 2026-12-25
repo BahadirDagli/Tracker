@@ -72,7 +72,7 @@ export function sportEntries(workouts: GymWorkout[], exercises: GymExercise[], b
       dateKey: session.dateKey,
       short: mobilityKind.label,
       title: mobilityRoutineById(session.routineId)?.name ?? session.routineId,
-      detail: joinDetails([mobilityKind.label, `${session.holdsDone}/${session.holdsTotal} Dehnungen`, !session.completed && "abgebrochen"]),
+      detail: joinDetails([mobilityKind.label, `${session.holdsDone}/${session.holdsTotal} Durchgänge`, !session.completed && "abgebrochen"]),
       color: mobilityKind.color,
     })),
   ];

@@ -5,9 +5,9 @@ import type { StretchId } from "@/lib/mobility";
 import { cn } from "@/lib/utils";
 
 /**
- * Animated drawings of the stretches. Every stretch has a start and an end pose
+ * Animated drawings of the exercises. Every exercise has a start and an end pose
  * made of a few joints; knees and elbows are calculated so limbs keep their length.
- * The drawing moves slowly between both poses. The stretched muscle is coloured.
+ * The drawing moves slowly between both poses. The working muscle is coloured.
  */
 
 type Point = readonly [number, number];
@@ -155,6 +155,102 @@ function frogTop(hipY: number): Pose {
   return { head: [100, chestY - 17], shapes: [...arms, ...legs, { points: [[100, hipY], [100, chestY]], width: 20 }, { points: [[89, chestY], [111, chestY]], width: 13 }] };
 }
 
+/** Front foot close to the wall, knee moving over the toes. */
+function kneeToWall(hip: Point, shoulder: Point): Pose {
+  const front: Point = [120, 131];
+  const back: Point = [66, 131];
+  const knee = joint(hip, front, THIGH, SHIN, 1);
+  return { head: headFrom(hip, shoulder), shapes: [...leg(hip, joint(hip, back, THIGH, SHIN, 1), back, [80, 133], true), trunk(hip, shoulder), ...leg(hip, knee, front, [134, 133]), armTo(shoulder, [144, 56], -1), target([between(knee, front, 0.7), front], 7)] };
+}
+
+function soleus(hip: Point, shoulder: Point): Pose {
+  const back: Point = [84, 131];
+  const front: Point = [106, 131];
+  const knee = joint(hip, back, THIGH, SHIN, 1);
+  return { head: headFrom(hip, shoulder), shapes: [...leg(hip, joint(hip, front, THIGH, SHIN, 1), front, [120, 133], true), trunk(hip, shoulder), ...leg(hip, knee, back, [98, 133]), armTo(shoulder, [135, 50], -1), target([between(knee, back, 0.4), between(knee, back, 0.9)], 7)] };
+}
+
+/** Leaning with the back against a wall, only the toes move. */
+function shinRaise(toe: Point): Pose {
+  const hip: Point = [74, 74];
+  const shoulder: Point = [74, 33];
+  const ankle: Point = [96, 131];
+  const knee = joint(hip, ankle, THIGH, SHIN, 1);
+  return { head: headFrom(hip, shoulder), shapes: [trunk(hip, shoulder), ...leg(hip, knee, ankle, toe), armTo(shoulder, [80, 76], -1), target([between(knee, ankle, 0.15), between(knee, ankle, 0.7)].map(([x, y]) => [x + 3, y] as Point))] };
+}
+
+/** `lift` is the height of the heels. */
+function calfRaise(lift: number): Pose {
+  const hip: Point = [90, 73 - lift];
+  const shoulder: Point = [91, 37 - lift];
+  const ankle: Point = [90 + lift * 0.4, 131 - lift];
+  const knee = joint(hip, ankle, 31, 31, 1);
+  return { head: headFrom(hip, shoulder, 17), shapes: [trunk(hip, shoulder), ...leg(hip, knee, ankle, [104, 133]), armTo(shoulder, [130, 56 - lift / 2], -1), target([between(knee, ankle, 0.12), between(knee, ankle, 0.65)].map(([x, y]) => [x - 1, y] as Point), 7)] };
+}
+
+function wallSit(hipY: number): Pose {
+  const hip: Point = [74, hipY];
+  const shoulder: Point = [74, hipY - 42];
+  const ankle: Point = [106, 131];
+  const knee = joint(hip, ankle, THIGH, SHIN, 1);
+  return { head: headFrom(hip, shoulder), shapes: [trunk(hip, shoulder), ...leg(hip, knee, ankle, [120, 133]), armTo(shoulder, between(hip, knee, 0.75), -1), target([between(hip, knee, 0.25), between(hip, knee, 0.9)].map(([x, y]) => [x + 1, y - 2] as Point))] };
+}
+
+/** Lying on the back, only the heels on the floor. */
+function heelBridge(hip: Point): Pose {
+  const shoulder: Point = [52, 127];
+  const heel: Point = [138, 130];
+  const knee = joint(hip, heel, THIGH, SHIN, 1);
+  return { head: [32, 127], shapes: [trunk(hip, shoulder), ...leg(hip, knee, heel, [145, 118]), arm([shoulder, [74, 132], [96, 133]]), target([between(hip, knee, 0.15), between(hip, knee, 0.85)].map(([x, y]) => [x + 2, y + 2] as Point))] };
+}
+
+/** On a chair, facing the viewer, one ankle on the other knee. */
+function figureFour(shoulderY: number): Pose {
+  return {
+    head: [100, shoulderY - 21],
+    shapes: [
+      { points: [[72, 137], [72, 112], [128, 112], [128, 137]], width: 5, far: true },
+      { points: [[100, 100], [100, shoulderY + 4]], width: 24 }, { points: [[88, shoulderY], [112, shoulderY]], width: 13 },
+      thigh([[92, 102], [84, 106]]), shin([[84, 106], [84, 131]]), { points: [[84, 131], [80, 134]], width: 7.5 },
+      thigh([[108, 101], [136, 98]]), { points: [[136, 98], [84, 95]], width: 10, halo: true }, { points: [[84, 95], [73, 91]], width: 7.5 },
+      arm([[115, shoulderY], [128, shoulderY + 18], [122, 92]]), arm([[85, shoulderY], [73, shoulderY + 18], [84, 90]]),
+      target([[112, 104], [130, 102]], 6),
+    ],
+  };
+}
+
+/** Sitting, facing the viewer, soles together. */
+function butterfly(kneeY: number, shoulderY: number): Pose {
+  const sides = [-1, 1] as const;
+  return {
+    head: [100, shoulderY - 21],
+    shapes: [
+      { points: [[100, 116], [100, shoulderY + 4]], width: 24 }, { points: [[88, shoulderY], [112, shoulderY]], width: 13 },
+      ...sides.flatMap((sign): Shape[] => {
+        const knee: Point = [100 + sign * 40, kneeY];
+        const hip: Point = [100 + sign * 8, 118];
+        return [thigh([hip, knee]), { points: [knee, [100 + sign * 5, 131]], width: 10, halo: true }, target([between(hip, knee, 0.15), between(hip, knee, 0.75)])];
+      }),
+      ...sides.map((sign) => arm([[100 + sign * 15, shoulderY], [100 + sign * 22, shoulderY + 24], [100 + sign * 6, 126]])),
+    ],
+  };
+}
+
+/** On hands and knees; `back` is the height of the middle of the spine. */
+function catCow(back: number, head: Point): Pose {
+  const hip: Point = [72, 98];
+  const shoulder: Point = [116, 96];
+  const spine: Point[] = [hip, [83, 98 + (back - 98) * 0.75], [94, back], [105, 97 + (back - 97) * 0.75], shoulder];
+  return { head, shapes: [{ points: spine, width: 18 }, ...leg(hip, [72, 131], [40, 132], [31, 133]), arm([shoulder, [118, 114], [118, 133]]), target(spine.slice(0, 3).map(([x, y]) => [x, y - 4] as Point))] };
+}
+
+/** On hands and knees, one leg and the opposite arm move out. */
+function birdDog(knee: Point, ankle: Point, toe: Point, elbow: Point, hand: Point): Pose {
+  const hip: Point = [84, 98];
+  const shoulder: Point = [126, 95];
+  return { head: [145, 92], shapes: [...leg(hip, [84, 131], [52, 132], [43, 133], true), arm([shoulder, elbow, hand], true), trunk(hip, shoulder), ...leg(hip, knee, ankle, toe), arm([shoulder, [127, 114], [127, 133]]), target([[82, 96], [108, 93]])] };
+}
+
 /** The first view is the one used for the small still picture. */
 const figures: Record<StretchId, Figure[]> = {
   squat: [{ side: "both", view: "side", poses: [squat([80, 90], [97, 52], [130, 70]), squat([77, 114], [97, 77], [131, 90])] }],
@@ -170,6 +266,16 @@ const figures: Record<StretchId, Figure[]> = {
     { side: "both", view: "side", poses: [frogSide([92, 97], [134, 104]), frogSide([74, 102], [116, 108])] },
     { side: "both", view: "top", poses: [frogTop(80), frogTop(97)] },
   ],
+  kneeToWall: [{ side: "right", view: "side", wallX: 151, poses: [kneeToWall([98, 84], [102, 42]), kneeToWall([110, 92], [114, 50])] }],
+  soleus: [{ side: "right", view: "side", wallX: 142, poses: [soleus([82, 70], [91, 30]), soleus([86, 77], [96, 37])] }],
+  shinRaise: [{ side: "both", view: "side", wallX: 62, poses: [shinRaise([110, 133]), shinRaise([108, 121])] }],
+  calfRaise: [{ side: "both", view: "side", wallX: 136, poses: [calfRaise(0), calfRaise(8)] }],
+  wallSit: [{ side: "both", view: "side", wallX: 62, poses: [wallSit(82), wallSit(95)] }],
+  heelBridge: [{ side: "both", view: "side", poses: [heelBridge([93, 127]), heelBridge([91, 107])] }],
+  catCow: [{ side: "both", view: "side", poses: [catCow(107, [134, 86]), catCow(84, [131, 110])] }],
+  birdDog: [{ side: "right", view: "side", poses: [birdDog([84, 131], [52, 132], [43, 133], [127, 114], [127, 133]), birdDog([51, 95], [18, 92], [12, 100], [149, 88], [171, 82])] }],
+  figureFour: [{ side: "left", view: "front", poses: [figureFour(54), figureFour(64)] }],
+  butterfly: [{ side: "both", view: "front", poses: [butterfly(110, 74), butterfly(124, 76)] }],
 };
 
 const round = (value: number) => Math.round(value * 10) / 10;
@@ -222,7 +328,7 @@ export const StretchFigure = memo(function StretchFigure({ id, label, side, stil
   const views = still ? figures[id].slice(0, 1) : figures[id];
 
   return (
-    <div role="img" aria-label={`So geht die Dehnung: ${label}`} className={cn("flex gap-2", className)}>
+    <div role="img" aria-label={`So geht die Übung: ${label}`} className={cn("flex gap-2", className)}>
       {views.map((figure) => (
         <div key={`${id}-${side}-${figure.view}`} className="flex min-w-0 flex-1 flex-col items-center">
           <FigureView figure={figure} narrow={views.length > 1} side={side} moving={!still && !reducedMotion} />

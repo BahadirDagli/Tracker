@@ -26,14 +26,14 @@ function formatMinutes(seconds: number) {
 }
 
 function describe(exercise: MobilityExercise, rep: number) {
-  return { heading: exercise.perSide ? `${exercise.name}, ${rep === 1 ? "links" : "rechts"}` : exercise.name, detail: exercise.cue };
+  return { heading: exercise.perSide ? `${exercise.name}, ${rep === 1 ? "links" : "rechts"}` : exercise.name, detail: exercise.cue, activeLabel: exercise.strength ? "Kräftigen" : undefined };
 }
 
 function illustrate(exercise: MobilityExercise, rep: number) {
   return (
     <figure className="w-full rounded-3xl bg-surface px-4 pb-2 pt-3 text-ink shadow-card">
       <StretchFigure id={exercise.id} label={exercise.name} side={exercise.perSide ? rep === 1 ? "left" : "right" : undefined} className="h-[min(12rem,24dvh)]" />
-      <figcaption className="mt-1 text-[11px] text-muted"><i className="mr-1.5 inline-block size-2 rounded-full bg-[#e8590c]" />Hier zieht es: {exercise.target}</figcaption>
+      <figcaption className="mt-1 text-[11px] text-muted"><i className="mr-1.5 inline-block size-2 rounded-full bg-[#e8590c]" />{exercise.strength ? "Hier arbeitet es" : "Hier zieht es"}: {exercise.target}</figcaption>
     </figure>
   );
 }
@@ -74,7 +74,7 @@ export function MobilityView({
     <div className="grid gap-4">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-ink">Mobility</h1>
-        <p className="text-sm text-muted">Tägliches Dehnen für den Unterkörper mit Intervall-Timer</p>
+        <p className="text-sm text-muted">Tägliche Routinen für den Unterkörper mit Intervall-Timer</p>
       </div>
 
       {migrationNote && (
@@ -87,7 +87,7 @@ export function MobilityView({
       <div className="grid grid-cols-3 gap-3">
         <StatTile label="Heute" value={doneToday ? "Erledigt" : "Offen"} tone={doneToday ? "accent" : "default"} icon={<PersonStanding size={13} />} />
         <StatTile label="Diese Woche" value={`${weekDays}/7`} unit="Tage" />
-        <StatTile label="Dehnzeit" value={formatMinutes(weekSessions.reduce((sum, session) => sum + session.holdSeconds, 0))} caption="diese Woche" />
+        <StatTile label="Übungszeit" value={formatMinutes(weekSessions.reduce((sum, session) => sum + session.holdSeconds, 0))} caption="diese Woche" />
       </div>
 
       <div className="grid items-start gap-4 lg:grid-cols-2">
@@ -103,6 +103,9 @@ export function MobilityView({
                 subtitle={history[0] ? `Zuletzt ${formatters.weekdayDayMonth.format(parseDateKey(history[0].dateKey))} · ${history.length}× gemacht` : "Noch nicht gemacht"}
               />
               <p className="text-sm text-ink">{routine.summary}</p>
+              {routine.caution && (
+                <p className="mt-3 flex items-start gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"><AlertTriangle size={14} className="mt-px shrink-0" />{routine.caution}</p>
+              )}
               <div className="mt-3 flex flex-wrap gap-1.5 text-xs text-muted">
                 <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-2.5 py-1"><Clock size={12} />{formatMinutes(workoutSeconds(routine))}</span>
                 <span className="rounded-full bg-surface-2 px-2.5 py-1">{routine.exercises.length} Übungen</span>
@@ -141,9 +144,9 @@ export function MobilityView({
           phaseLabels={phaseLabels}
           describe={describe}
           illustrate={illustrate}
-          countLabel="Dehnung"
+          countLabel="Durchgang"
           repLabel="Seite"
-          stopHint="Du kannst die bisherigen Dehnungen danach speichern oder verwerfen."
+          stopHint="Du kannst die bisherigen Durchgänge danach speichern oder verwerfen."
           remainingMs={timer.remainingMs}
           running={timer.running}
           muted={timer.muted}
@@ -244,8 +247,8 @@ function FinishOverlay({
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <StatTile label="Dehnungen" value={`${holdsDone}/${holdsTotal}`} />
-          <StatTile label="Dehnzeit" value={formatMinutes(holdSeconds)} />
+          <StatTile label="Durchgänge" value={`${holdsDone}/${holdsTotal}`} />
+          <StatTile label="Übungszeit" value={formatMinutes(holdSeconds)} />
         </div>
 
         <Card>
@@ -295,7 +298,7 @@ function SessionHistory({ sessions, onDelete }: { sessions: MobilitySession[]; o
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-ink">{mobilityRoutineById(session.routineId)?.name ?? session.routineId}</p>
                 <p className="text-xs text-muted">
-                  {formatters.weekdayDayMonth.format(parseDateKey(session.dateKey))} · {formatters.time.format(new Date(session.startedAt))} · {session.holdsDone}/{session.holdsTotal} Dehnungen · {formatMinutes(session.holdSeconds)}
+                  {formatters.weekdayDayMonth.format(parseDateKey(session.dateKey))} · {formatters.time.format(new Date(session.startedAt))} · {session.holdsDone}/{session.holdsTotal} Durchgänge · {formatMinutes(session.holdSeconds)}
                 </p>
                 {session.note && <p className="mt-1 text-xs text-ink">{session.note}</p>}
               </div>
