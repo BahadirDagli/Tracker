@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type FormEvent } from "react";
 import type { User } from "@supabase/supabase-js";
-import { AlertTriangle, ChevronRight, ListTodo, LogOut, Palette, Sparkles } from "lucide-react";
+import { AlertTriangle, ChevronRight, ListTodo, LogOut, Palette, Sparkles, TrendingDown } from "lucide-react";
 import { BottomNav, Logo, Sidebar, viewHashes, type View } from "@/components/app/navigation";
 import { ThemeSheet } from "@/components/app/theme-picker";
 import { AgendaIcon, AgendaList } from "@/components/calendar/agenda-list";
 import { CalendarView, monthGridRange } from "@/components/calendar/calendar-view";
 import { FinanceView } from "@/components/finance/finance-view";
+import { CutView } from "@/components/cut/cut-view";
 import { BoulderView } from "@/components/boulder/boulder-view";
 import { FingerView } from "@/components/finger/finger-view";
 import { GymProgressView } from "@/components/gym/gym-progress-view";
@@ -92,6 +93,7 @@ import {
   type MobilitySession,
   type MobilitySnapshot,
 } from "@/lib/mobility";
+import { cutStore, emptyCutSnapshot, getCutSnapshot, type CutSnapshot } from "@/lib/cut-store";
 import {
   clearFinanceLocal,
   ensureFinanceDefaults,
@@ -142,11 +144,11 @@ function viewFromHash(): View {
 
 const CLIMB_TAB_KEY = "daymark-climb-tab";
 
-type ClimbTab = "boulder" | "finger" | "mobility";
+type ClimbTab = "boulder" | "finger" | "mobility" | "cut";
 
 function readClimbTab(): ClimbTab {
   const saved = readStorage(CLIMB_TAB_KEY);
-  return saved === "finger" || saved === "mobility" ? saved : "boulder";
+  return saved === "finger" || saved === "mobility" || saved === "cut" ? saved : "boulder";
 }
 
 const MIGRATION_NOTE = "Die Datenbank-Migration 004 fehlt noch. Eigene Habits, Stimmung, Notizen und Termine bleiben bis dahin nur auf diesem Gerät.";
@@ -289,6 +291,7 @@ export default function Home() {
       .then(() => loadFingerCloud(user.id, controller.signal))
       .then(() => loadBoulderCloud(user.id, controller.signal))
       .then(() => mobilityStore.load(user.id, controller.signal))
+      .then(() => cutStore.load(user.id, controller.signal))
       .then(() => loadFinanceCloud(user.id, controller.signal))
       .then(() => {
         if (cancelled) return;
@@ -379,6 +382,7 @@ export default function Home() {
       clearFingerLocal();
       clearBoulderLocal();
       mobilityStore.clear();
+      cutStore.clear();
       clearFinanceLocal();
     } catch (error) {
       setCloudError(error instanceof Error ? error.message : "Abmelden fehlgeschlagen.");
@@ -408,6 +412,8 @@ export default function Home() {
   const mobility = useMemo(() => JSON.parse(mobilitySnapshot) as MobilitySnapshot, [mobilitySnapshot]);
   const boulderSnapshot = useSyncExternalStore(subscribeToChanges, getBoulderSnapshot, () => emptyBoulderSnapshot);
   const boulder = useMemo(() => JSON.parse(boulderSnapshot) as BoulderSnapshot, [boulderSnapshot]);
+  const cutSnapshot = useSyncExternalStore(subscribeToChanges, getCutSnapshot, () => emptyCutSnapshot);
+  const cut = useMemo(() => JSON.parse(cutSnapshot) as CutSnapshot, [cutSnapshot]);
   const finance = useSyncExternalStore(subscribeToFinance, getFinanceSnapshot, getServerFinanceSnapshot);
   const gymExercises = useMemo(() => [...builtInExercises, ...gym.customExercises], [gym.customExercises]);
   const sports = useMemo(() => sportEntries(gym.workouts, gymExercises, boulder.sessions, finger.sessions, mobility.sessions), [gym.workouts, gymExercises, boulder.sessions, finger.sessions, mobility.sessions]);
@@ -767,6 +773,14 @@ export default function Home() {
                   </span>
                   <ChevronRight size={18} className="text-muted" />
                 </button>
+                <button type="button" onClick={() => { changeClimbTab("cut"); changeView("finger"); }} className="flex items-center gap-3 rounded-3xl border border-line bg-surface p-4 text-left shadow-card transition-colors hover:border-forest/40">
+                  <span className="grid size-10 place-items-center rounded-xl bg-surface-2 text-forest"><TrendingDown size={18} /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-semibold text-ink">Abnehmen fürs Bouldern</span>
+                    <span className="block truncate text-xs text-muted">Tagesziele, Woche und Gewichtsverlauf</span>
+                  </span>
+                  <ChevronRight size={18} className="text-muted" />
+                </button>
               </div>
               <MetricsForm
                 values={trackerValues}
@@ -830,11 +844,31 @@ export default function Home() {
             <SegmentedControl
               label="Klettern"
               value={climbTab}
-              options={[["boulder", "Bouldern"], ["finger", "Fingerboard"], ["mobility", "Mobility"]] as const}
+              options={[["boulder", "Bouldern"], ["finger", "Fingerboard"], ["mobility", "Mobility"], ["cut", "Abnehmen"]] as const}
               onChange={changeClimbTab}
               className="justify-self-start"
             />
-            {climbTab === "boulder" ? (
+            {climbTab === "cut" ? (
+              // Without this device's own copy, wait for the cloud: defaults must not replace saved goals.
+              user && !cut.cloudChecked && !cut.sessions.length ? (
+                <p className="py-10 text-center text-sm text-muted">{syncStatus === "error" ? "Deine Ziele konnten nicht geladen werden." : "Ziele werden geladen …"}</p>
+              ) : (
+                <CutView
+                  entries={cut.sessions}
+                  trackers={history.trackers}
+                  sports={sports}
+                  dayKey={activeDayKey}
+                  todayKey={todayKey}
+                  migrationNote={Boolean(user && cut.cloudChecked && !cut.cloudReady)}
+                  onChangeDay={changeDay}
+                  onTracker={updateTracker}
+                  onSave={(entry) => watchCloudWrite(cutStore.save(entry))}
+                  onDelete={(id) => watchCloudWrite(cutStore.remove(id))}
+                  onOpenGym={() => changeView("gym")}
+                  onOpenBoulder={() => changeClimbTab("boulder")}
+                />
+              )
+            ) : climbTab === "boulder" ? (
               <BoulderView
                 sessions={boulder.sessions}
                 todayKey={todayKey}

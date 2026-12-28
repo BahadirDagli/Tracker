@@ -23,7 +23,7 @@ export function useWidth() {
 }
 
 /** Three round tick values that cover [min, max]. */
-function niceTicks(min: number, max: number, count = 4) {
+export function niceTicks(min: number, max: number, count = 4) {
   if (min === max) { min -= 1; max += 1; }
   const rough = (max - min) / (count - 1);
   const magnitude = 10 ** Math.floor(Math.log10(rough));
@@ -36,7 +36,7 @@ function niceTicks(min: number, max: number, count = 4) {
 }
 
 /** Smooth path through points (monotone cubic), so the line never overshoots. */
-function smoothPath(points: { x: number; y: number }[]) {
+export function smoothPath(points: { x: number; y: number }[]) {
   if (points.length < 2) return "";
   const slopes = points.slice(0, -1).map((point, index) => (points[index + 1].y - point.y) / (points[index + 1].x - point.x || 1));
   const tangents = points.map((_, index) => {
@@ -54,7 +54,7 @@ function smoothPath(points: { x: number; y: number }[]) {
   return path;
 }
 
-function Tooltip({ x, width, children }: { x: number; width: number; children: ReactNode }) {
+export function Tooltip({ x, width, children }: { x: number; width: number; children: ReactNode }) {
   const left = Math.max(4, Math.min(width - 140, x - 70));
   return (
     <div className="pointer-events-none absolute top-0 z-10 w-[136px] rounded-xl border border-line bg-surface px-2.5 py-1.5 text-xs shadow-lg" style={{ left }}>
