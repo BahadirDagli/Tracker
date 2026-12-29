@@ -412,26 +412,9 @@ export function saveTodos(items: TodoItem[]) {
   notifyChange();
 }
 
-export function storeLocalHistories(
-  data: {
-    habitDays: DayHistory<string[]>;
-    trackerDays: DayHistory<TrackerValues>;
-    todos: TodoItem[];
-    /** undefined keeps the stored definitions, null resets them to the defaults. */
-    habitDefinitions?: HabitDefinition[] | null;
-    events: CalendarEvent[];
-    feeds: CalendarFeed[];
-  },
-  userId: string,
-) {
-  habitStore.write(data.habitDays);
-  trackerStore.write(data.trackerDays);
-  todoStore.write(data.todos);
-  if (data.habitDefinitions) habitDefinitionStore.write(data.habitDefinitions);
-  else if (data.habitDefinitions === null) habitDefinitionStore.reset(null);
-  eventStore.write(data.events);
-  feedStore.write(data.feeds);
-  writeStorage(cloudUserStorageKey, userId);
+export function storeDayHistories(habitDays: DayHistory<string[]>, trackerDays: DayHistory<TrackerValues>) {
+  habitStore.write(habitDays);
+  trackerStore.write(trackerDays);
   notifyChange();
 }
 

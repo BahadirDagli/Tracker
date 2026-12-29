@@ -69,8 +69,6 @@ export function createSessionStore<T extends StoredSession, Row extends CloudRow
       if (!supabase) return;
       const owner = readStorage(userKey);
       const localBelongsToUser = !owner || owner === userId;
-      const localSessions = localBelongsToUser ? read() : [];
-      const deletes = localBelongsToUser ? pendingDeletes.get(userId) : new Set<string>();
 
       const { data, error } = await supabase.from(table).select("*").abortSignal(signal);
       if (error) {
@@ -83,13 +81,9 @@ export function createSessionStore<T extends StoredSession, Row extends CloudRow
         return;
       }
 
-      if (deletes.size) {
-        const { error: deleteError } = await supabase.from(table)
-          .update({ deleted_at: new Date().toISOString() }).eq("user_id", userId).in("id", [...deletes]).abortSignal(signal);
-        if (deleteError) throw deleteError;
-        deletes.forEach((id) => pendingDeletes.remove(userId, id));
-      }
-
+      // Read local data only now and store the result right away, so edits made during the request are kept.
+      const localSessions = localBelongsToUser ? read() : [];
+      const deletes = localBelongsToUser ? pendingDeletes.get(userId) : new Set<string>();
       const rows = (data ?? []) as Row[];
       const remoteIds = new Set(rows.map((row) => row.id));
       const deletedIds = new Set([...rows.filter((row) => row.deleted_at).map((row) => row.id), ...deletes]);
@@ -102,18 +96,28 @@ export function createSessionStore<T extends StoredSession, Row extends CloudRow
       }
       const toUpload = localSessions.filter((session) => !deletedIds.has(session.id) && (pending.has(session.id) || !remoteIds.has(session.id)));
       toUpload.forEach((session) => merged.set(session.id, session));
-      if (toUpload.length) {
-        const { error: uploadError } = await supabase.from(table)
-          .upsert(toUpload.map((session) => toCloud(userId, session)), { onConflict: "id" }).abortSignal(signal);
-        if (uploadError) throw uploadError;
-        toUpload.forEach((session) => pendingSaves.remove(userId, session.id));
-      }
 
       cloudReady = true;
       cloudChecked = true;
       write([...merged.values()]);
       writeStorage(userKey, userId);
       notifyChange();
+
+      if (deletes.size) {
+        const { error: deleteError } = await supabase.from(table)
+          .update({ deleted_at: new Date().toISOString() }).eq("user_id", userId).in("id", [...deletes]).abortSignal(signal);
+        if (deleteError) throw deleteError;
+        deletes.forEach((id) => pendingDeletes.remove(userId, id));
+      }
+
+      if (toUpload.length) {
+        const { error: uploadError } = await supabase.from(table)
+          .upsert(toUpload.map((session) => toCloud(userId, session)), { onConflict: "id" }).abortSignal(signal);
+        if (uploadError) throw uploadError;
+        toUpload.forEach((session) => {
+          if (read().find((entry) => entry.id === session.id)?.updatedAt === session.updatedAt) pendingSaves.remove(userId, session.id);
+        });
+      }
     },
 
     save(session: T): Promise<void> {
@@ -121,8 +125,7 @@ export function createSessionStore<T extends StoredSession, Row extends CloudRow
       notifyChange();
       const userId = getActiveCloudUserId();
       if (userId) pendingSaves.add(userId, session.id);
-      if (!cloudReady) return Promise.resolve();
-      return enqueueCloudWrite({}, async (client, writerId) => {
+      return enqueueCloudWrite({ ready: () => cloudReady }, async (client, writerId) => {
         const current = read().find((entry) => entry.id === session.id);
         if (!current) return;
         const { error } = await client.from(table).upsert(toCloud(writerId, current), { onConflict: "id" });
@@ -136,8 +139,7 @@ export function createSessionStore<T extends StoredSession, Row extends CloudRow
       notifyChange();
       const userId = getActiveCloudUserId();
       if (userId) { pendingDeletes.add(userId, id); pendingSaves.remove(userId, id); }
-      if (!cloudReady) return Promise.resolve();
-      return enqueueCloudWrite({}, async (client, writerId) => {
+      return enqueueCloudWrite({ ready: () => cloudReady }, async (client, writerId) => {
         const { error } = await client.from(table).update({ deleted_at: new Date().toISOString() }).eq("id", id).eq("user_id", writerId);
         if (error) throw error;
         pendingDeletes.remove(writerId, id);

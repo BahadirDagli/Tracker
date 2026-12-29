@@ -296,9 +296,6 @@ export async function loadBoulderCloud(userId: string, signal: AbortSignal) {
   if (!supabase) return;
   const owner = readStorage(BOULDER_USER_KEY);
   const localBelongsToUser = !owner || owner === userId;
-  const localSessions = localBelongsToUser ? getStoredBoulderSessions() : [];
-
-  const deletes = localBelongsToUser ? pendingSessionDeletes.get(userId) : new Set<string>();
   const { data, error } = await supabase.from("boulder_sessions")
     .select("id, session_date, session_type, plan_slot, location, board, board_angle, duration_min, rpe, pain, note, climbs, benchmark, updated_at, deleted_at")
     .abortSignal(signal);
@@ -312,13 +309,9 @@ export async function loadBoulderCloud(userId: string, signal: AbortSignal) {
     return;
   }
 
-  if (deletes.size) {
-    const { error: deleteError } = await supabase.from("boulder_sessions")
-      .update({ deleted_at: new Date().toISOString() }).eq("user_id", userId).in("id", [...deletes]).abortSignal(signal);
-    if (deleteError) throw deleteError;
-    deletes.forEach((id) => pendingSessionDeletes.remove(userId, id));
-  }
-
+  // Read local data only now and store the result right away, so edits made during the request are kept.
+  const localSessions = localBelongsToUser ? getStoredBoulderSessions() : [];
+  const deletes = localBelongsToUser ? pendingSessionDeletes.get(userId) : new Set<string>();
   const rows = (data ?? []) as CloudBoulderRow[];
   const remote = new Map(rows.map((row) => [row.id, row]));
   const deletedIds = new Set([...rows.filter((row) => row.deleted_at).map((row) => row.id), ...deletes]);
@@ -331,18 +324,28 @@ export async function loadBoulderCloud(userId: string, signal: AbortSignal) {
   }
   const toUpload = localSessions.filter((session) => !deletedIds.has(session.id) && (pending.has(session.id) || !remote.has(session.id)));
   toUpload.forEach((session) => merged.set(session.id, session));
-  if (toUpload.length) {
-    const { error: uploadError } = await supabase.from("boulder_sessions")
-      .upsert(toUpload.map((session) => toCloudSession(userId, session)), { onConflict: "id" }).abortSignal(signal);
-    if (uploadError) throw uploadError;
-    toUpload.forEach((session) => pendingSessions.remove(userId, session.id));
-  }
 
   boulderCloudReady = true;
   boulderCloudChecked = true;
   writeSessions([...merged.values()]);
   writeStorage(BOULDER_USER_KEY, userId);
   notifyChange();
+
+  if (deletes.size) {
+    const { error: deleteError } = await supabase.from("boulder_sessions")
+      .update({ deleted_at: new Date().toISOString() }).eq("user_id", userId).in("id", [...deletes]).abortSignal(signal);
+    if (deleteError) throw deleteError;
+    deletes.forEach((id) => pendingSessionDeletes.remove(userId, id));
+  }
+
+  if (toUpload.length) {
+    const { error: uploadError } = await supabase.from("boulder_sessions")
+      .upsert(toUpload.map((session) => toCloudSession(userId, session)), { onConflict: "id" }).abortSignal(signal);
+    if (uploadError) throw uploadError;
+    toUpload.forEach((session) => {
+      if (getStoredBoulderSessions().find((entry) => entry.id === session.id)?.updatedAt === session.updatedAt) pendingSessions.remove(userId, session.id);
+    });
+  }
 }
 
 export function saveBoulderSession(session: BoulderSession): Promise<void> {
@@ -351,8 +354,7 @@ export function saveBoulderSession(session: BoulderSession): Promise<void> {
   notifyChange();
   const userId = getActiveCloudUserId();
   if (userId) pendingSessions.add(userId, session.id);
-  if (!boulderCloudReady) return Promise.resolve();
-  return enqueueCloudWrite({}, async (client, writerId) => {
+  return enqueueCloudWrite({ ready: () => boulderCloudReady }, async (client, writerId) => {
     const current = getStoredBoulderSessions().find((entry) => entry.id === session.id);
     if (!current) return;
     const { error } = await client.from("boulder_sessions").upsert(toCloudSession(writerId, current), { onConflict: "id" });
@@ -366,8 +368,7 @@ export function deleteBoulderSession(id: string): Promise<void> {
   notifyChange();
   const userId = getActiveCloudUserId();
   if (userId) { pendingSessionDeletes.add(userId, id); pendingSessions.remove(userId, id); }
-  if (!boulderCloudReady) return Promise.resolve();
-  return enqueueCloudWrite({}, async (client, writerId) => {
+  return enqueueCloudWrite({ ready: () => boulderCloudReady }, async (client, writerId) => {
     const { error } = await client.from("boulder_sessions").update({ deleted_at: new Date().toISOString() }).eq("id", id).eq("user_id", writerId);
     if (error) throw error;
     pendingSessionDeletes.remove(writerId, id);
