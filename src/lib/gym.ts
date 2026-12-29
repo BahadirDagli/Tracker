@@ -529,16 +529,22 @@ function toCloudRoutine(userId: string, routine: GymRoutine) {
  * routines and the split do.
  */
 export async function loadGymCloud(userId: string, signal: AbortSignal) {
-  if (!supabase) return;
-  const loadStarted = new Date().toISOString();
+  const client = supabase;
+  if (!client) return;
   const owner = readStorage(GYM_USER_KEY);
   const localBelongsToUser = !owner || owner === userId;
-  const localWorkouts = localBelongsToUser ? getStoredWorkouts() : [];
-  const localExercises = localBelongsToUser ? getCustomExercises() : [];
-  const localRoutines = localBelongsToUser ? getStoredRoutines() : [];
-  const localSplit = localBelongsToUser ? getStoredSplit() : [];
 
-  const exerciseResult = await supabase.from("gym_exercises").select("id, name, muscle_group, kind, archived").abortSignal(signal);
+  const workoutQuery = (withCategory: boolean) => client.from("gym_workouts")
+    .select(["id", "name", ...(withCategory ? ["category"] : []), "workout_date", "started_at", "finished_at", "note", "exercises", "updated_at", "deleted_at"].join(", "))
+    .order("workout_date", { ascending: true })
+    .abortSignal(signal);
+  const [exerciseResult, firstWorkoutResult, routineResult, settingsResult] = await Promise.all([
+    client.from("gym_exercises").select("id, name, muscle_group, kind, archived").abortSignal(signal),
+    workoutQuery(true),
+    client.from("gym_routines").select("id, name, category, exercises, sort_order, updated_at, deleted_at").abortSignal(signal),
+    client.from("gym_settings").select("split").eq("user_id", userId).abortSignal(signal).maybeSingle(),
+  ]);
+
   if (exerciseResult.error) {
     if (!isMissingSchema(exerciseResult.error)) throw exerciseResult.error;
     gymCloudReady = false;
@@ -549,10 +555,19 @@ export async function loadGymCloud(userId: string, signal: AbortSignal) {
     notifyChange();
     return;
   }
+  const v6Missing = [firstWorkoutResult, routineResult, settingsResult].some((result) => isMissingSchema(result.error));
+  const workoutResult = isMissingSchema(firstWorkoutResult.error) ? await workoutQuery(false) : firstWorkoutResult;
+  if (workoutResult.error) throw workoutResult.error;
+  if (!v6Missing && routineResult.error) throw routineResult.error;
+  if (!v6Missing && settingsResult.error) throw settingsResult.error;
+  gymV6Ready = !v6Missing;
 
-  const routineProbe = await supabase.from("gym_routines").select("id").limit(1).abortSignal(signal);
-  if (routineProbe.error && !isMissingSchema(routineProbe.error)) throw routineProbe.error;
-  gymV6Ready = !routineProbe.error;
+  // Everything up to notifyChange() runs without waiting, so edits made during the requests are kept.
+  const none = new Set<string>();
+  const localWorkouts = localBelongsToUser ? getStoredWorkouts() : [];
+  const localExercises = localBelongsToUser ? getCustomExercises() : [];
+  const localRoutines = localBelongsToUser ? getStoredRoutines() : [];
+  const localSplit = localBelongsToUser ? getStoredSplit() : [];
 
   // Custom exercises: remote wins unless local edits are still pending.
   const remoteExercises = normalizeCustomExercises(((exerciseResult.data ?? []) as CloudExerciseRow[]).map((row) => ({
@@ -562,37 +577,17 @@ export async function loadGymCloud(userId: string, signal: AbortSignal) {
   const mergedExercises = new Map(remoteExercises.map((exercise) => [exercise.id, exercise]));
   const exercisesToUpload = localExercises.filter((exercise) => exercisePending || !mergedExercises.has(exercise.id));
   exercisesToUpload.forEach((exercise) => mergedExercises.set(exercise.id, exercise));
-  if (exercisesToUpload.length) {
-    const { error } = await supabase.from("gym_exercises")
-      .upsert(exercisesToUpload.map((exercise) => toCloudExercise(userId, exercise)), { onConflict: "user_id,id" })
-      .abortSignal(signal);
-    if (error) throw error;
-  }
-  pendingExercises.remove(userId, "all");
 
-  const deletes = localBelongsToUser ? pendingWorkoutDeletes.get(userId) : new Set<string>();
-  if (deletes.size) {
-    const { error } = await supabase.from("gym_workouts")
-      .update({ deleted_at: new Date().toISOString() }).eq("user_id", userId).in("id", [...deletes]).abortSignal(signal);
-    if (error) throw error;
-    deletes.forEach((id) => pendingWorkoutDeletes.remove(userId, id));
-  }
-
-  const columns = ["id", "name", ...(gymV6Ready ? ["category"] : []), "workout_date", "started_at", "finished_at", "note", "exercises", "updated_at", "deleted_at"];
-  const { data, error } = await supabase.from("gym_workouts")
-    .select(columns.join(", "))
-    .order("workout_date", { ascending: true })
-    .abortSignal(signal);
-  if (error) throw error;
-
-  const rows = (data ?? []) as unknown as CloudWorkoutRow[];
+  // Workouts
+  const deletes = localBelongsToUser ? pendingWorkoutDeletes.get(userId) : none;
+  const rows = (workoutResult.data ?? []) as unknown as CloudWorkoutRow[];
   const localById = new Map(localWorkouts.map((workout) => [workout.id, workout]));
   const remoteIds = new Set(rows.map((row) => row.id));
   const deletedIds = new Set([...rows.filter((row) => row.deleted_at).map((row) => row.id), ...deletes]);
-  const pending = localBelongsToUser ? pendingWorkouts.get(userId) : new Set<string>();
+  const pending = localBelongsToUser ? pendingWorkouts.get(userId) : none;
   const merged = new Map<string, GymWorkout>();
   for (const row of rows) {
-    if (row.deleted_at) continue;
+    if (deletedIds.has(row.id)) continue;
     const workout = fromCloudWorkout(row, localById.get(row.id));
     if (workout) merged.set(workout.id, workout);
   }
@@ -604,82 +599,75 @@ export async function loadGymCloud(userId: string, signal: AbortSignal) {
     || (gymV6Ready && workout.category !== null && rows.some((row) => row.id === workout.id && !row.category && !row.deleted_at))
   ));
   workoutsToUpload.forEach((workout) => merged.set(workout.id, workout));
-  if (workoutsToUpload.length) {
-    const { error: uploadError } = await supabase.from("gym_workouts")
-      .upsert(workoutsToUpload.map((workout) => toCloudWorkout(userId, workout)), { onConflict: "id" })
-      .abortSignal(signal);
-    if (uploadError) throw uploadError;
-    workoutsToUpload.forEach((workout) => pendingWorkouts.remove(userId, workout.id));
-  }
 
-  let mergedRoutines = localRoutines;
-  let mergedSplit = localSplit;
-  if (gymV6Ready) {
-    mergedRoutines = await loadRoutines(userId, signal, localBelongsToUser, localRoutines);
-    mergedSplit = await loadSplit(userId, signal, localBelongsToUser, localSplit);
-  }
+  // Routines and split
+  const routineDeletes = localBelongsToUser ? pendingRoutineDeletes.get(userId) : none;
+  const routineRows = (gymV6Ready ? routineResult.data ?? [] : []) as CloudRoutineRow[];
+  const remoteRoutineIds = new Set(routineRows.map((row) => row.id));
+  const deletedRoutineIds = new Set([...routineRows.filter((row) => row.deleted_at).map((row) => row.id), ...routineDeletes]);
+  const routinesPending = localBelongsToUser ? pendingRoutines.get(userId) : none;
+  const mergedRoutines = new Map(normalizeRoutines(routineRows.filter((row) => !deletedRoutineIds.has(row.id)).map((row) => ({
+    id: row.id, name: row.name, category: row.category, exercises: row.exercises, sortOrder: row.sort_order, updatedAt: row.updated_at,
+  }))).map((routine) => [routine.id, routine]));
+  const routinesToUpload = localRoutines.filter((routine) => !deletedRoutineIds.has(routine.id) && (routinesPending.has(routine.id) || !remoteRoutineIds.has(routine.id)));
+  routinesToUpload.forEach((routine) => mergedRoutines.set(routine.id, routine));
 
-  // Data edited while this load was running keeps its local version and uploads on the next save or load.
-  for (const workout of getStoredWorkouts()) {
-    if (workout.updatedAt > loadStarted) {
-      merged.set(workout.id, workout);
-      pendingWorkouts.add(userId, workout.id);
-    }
-  }
+  const splitPending = localBelongsToUser && pendingSettings.get(userId).has("split");
+  const remoteSplit = gymV6Ready && settingsResult.data ? normalizeSplit((settingsResult.data as { split: unknown }).split) : null;
+  const uploadSplit = splitPending || (!remoteSplit && localSplit.length > 0);
+  const split = uploadSplit ? localSplit : remoteSplit ?? localSplit;
 
   gymCloudReady = true;
   gymCloudChecked = true;
   writeWorkouts([...merged.values()]);
   writeCustomExercises([...mergedExercises.values()]);
-  writeRoutines(mergedRoutines);
-  writeSplit(mergedSplit);
+  writeRoutines([...mergedRoutines.values()]);
+  writeSplit(split);
   writeStorage(GYM_USER_KEY, userId);
   notifyChange();
-}
 
-async function loadRoutines(userId: string, signal: AbortSignal, includeLocal: boolean, localRoutines: GymRoutine[]) {
-  if (!supabase) return localRoutines;
-  const deletes = includeLocal ? pendingRoutineDeletes.get(userId) : new Set<string>();
+  // Send what has not reached the cloud yet. Markers of data edited again meanwhile stay.
+  if (exercisesToUpload.length) {
+    const { error } = await client.from("gym_exercises")
+      .upsert(exercisesToUpload.map((exercise) => toCloudExercise(userId, exercise)), { onConflict: "user_id,id" })
+      .abortSignal(signal);
+    if (error) throw error;
+  }
+  if (JSON.stringify(getCustomExercises()) === JSON.stringify([...mergedExercises.values()])) pendingExercises.remove(userId, "all");
   if (deletes.size) {
-    const { error } = await supabase.from("gym_routines")
+    const { error } = await client.from("gym_workouts")
       .update({ deleted_at: new Date().toISOString() }).eq("user_id", userId).in("id", [...deletes]).abortSignal(signal);
     if (error) throw error;
-    deletes.forEach((id) => pendingRoutineDeletes.remove(userId, id));
+    deletes.forEach((id) => pendingWorkoutDeletes.remove(userId, id));
   }
-  const { data, error } = await supabase.from("gym_routines")
-    .select("id, name, category, exercises, sort_order, updated_at, deleted_at").abortSignal(signal);
-  if (error) throw error;
-  const rows = (data ?? []) as CloudRoutineRow[];
-  const remoteIds = new Set(rows.map((row) => row.id));
-  const deletedIds = new Set([...rows.filter((row) => row.deleted_at).map((row) => row.id), ...deletes]);
-  const pending = includeLocal ? pendingRoutines.get(userId) : new Set<string>();
-  const merged = new Map(normalizeRoutines(rows.filter((row) => !row.deleted_at).map((row) => ({
-    id: row.id, name: row.name, category: row.category, exercises: row.exercises, sortOrder: row.sort_order, updatedAt: row.updated_at,
-  }))).map((routine) => [routine.id, routine]));
-  const toUpload = localRoutines.filter((routine) => !deletedIds.has(routine.id) && (pending.has(routine.id) || !remoteIds.has(routine.id)));
-  toUpload.forEach((routine) => merged.set(routine.id, routine));
-  if (toUpload.length) {
-    const { error: uploadError } = await supabase.from("gym_routines")
-      .upsert(toUpload.map((routine) => toCloudRoutine(userId, routine)), { onConflict: "id" }).abortSignal(signal);
-    if (uploadError) throw uploadError;
-    toUpload.forEach((routine) => pendingRoutines.remove(userId, routine.id));
+  if (workoutsToUpload.length) {
+    const { error } = await client.from("gym_workouts")
+      .upsert(workoutsToUpload.map((workout) => toCloudWorkout(userId, workout)), { onConflict: "id" })
+      .abortSignal(signal);
+    if (error) throw error;
+    const current = new Map(getStoredWorkouts().map((workout) => [workout.id, workout.updatedAt]));
+    workoutsToUpload.forEach((workout) => { if (current.get(workout.id) === workout.updatedAt) pendingWorkouts.remove(userId, workout.id); });
   }
-  return [...merged.values()];
-}
-
-async function loadSplit(userId: string, signal: AbortSignal, includeLocal: boolean, localSplit: WorkoutCategory[]) {
-  if (!supabase) return localSplit;
-  const pending = includeLocal && pendingSettings.get(userId).has("split");
-  const { data, error } = await supabase.from("gym_settings").select("split").eq("user_id", userId).abortSignal(signal).maybeSingle();
-  if (error) throw error;
-  const remote = data ? normalizeSplit((data as { split: unknown }).split) : null;
-  if (remote && !pending) return remote;
-  if (!localSplit.length && !pending) return remote ?? [];
-  const { error: uploadError } = await supabase.from("gym_settings")
-    .upsert({ user_id: userId, split: localSplit, updated_at: new Date().toISOString() }, { onConflict: "user_id" }).abortSignal(signal);
-  if (uploadError) throw uploadError;
-  pendingSettings.remove(userId, "split");
-  return localSplit;
+  if (!gymV6Ready) return;
+  if (routineDeletes.size) {
+    const { error } = await client.from("gym_routines")
+      .update({ deleted_at: new Date().toISOString() }).eq("user_id", userId).in("id", [...routineDeletes]).abortSignal(signal);
+    if (error) throw error;
+    routineDeletes.forEach((id) => pendingRoutineDeletes.remove(userId, id));
+  }
+  if (routinesToUpload.length) {
+    const { error } = await client.from("gym_routines")
+      .upsert(routinesToUpload.map((routine) => toCloudRoutine(userId, routine)), { onConflict: "id" }).abortSignal(signal);
+    if (error) throw error;
+    const current = new Map(getStoredRoutines().map((routine) => [routine.id, routine.updatedAt]));
+    routinesToUpload.forEach((routine) => { if (current.get(routine.id) === routine.updatedAt) pendingRoutines.remove(userId, routine.id); });
+  }
+  if (uploadSplit) {
+    const { error } = await client.from("gym_settings")
+      .upsert({ user_id: userId, split, updated_at: new Date().toISOString() }, { onConflict: "user_id" }).abortSignal(signal);
+    if (error) throw error;
+    if (JSON.stringify(getStoredSplit()) === JSON.stringify(split)) pendingSettings.remove(userId, "split");
+  }
 }
 
 const workoutVersions: Record<string, number> = {};
@@ -687,13 +675,13 @@ const workoutVersions: Record<string, number> = {};
 function uploadWorkout(id: string): Promise<void> {
   let version = 0;
   return enqueueCloudWrite({
+    ready: () => gymCloudReady,
     before: (userId) => {
       pendingWorkouts.add(userId, id);
       version = (workoutVersions[id] ?? 0) + 1;
       workoutVersions[id] = version;
     },
   }, async (client, userId) => {
-    if (!gymCloudReady) return;
     const workout = getStoredWorkouts().find((entry) => entry.id === id);
     if (!workout) return;
     const { error } = await client.from("gym_workouts").upsert(toCloudWorkout(userId, workout), { onConflict: "id" });
@@ -730,7 +718,6 @@ export function saveWorkout(workout: GymWorkout, options: { immediate?: boolean 
   const userId = getActiveCloudUserId();
   if (!supabase || !userId) return Promise.resolve();
   pendingWorkouts.add(userId, workout.id);
-  if (!gymCloudReady) return Promise.resolve();
   if (options.immediate) {
     // An immediate write already contains the latest values of a debounced one.
     const existing = workoutTimers.get(workout.id);
@@ -757,8 +744,8 @@ export function deleteWorkout(id: string): Promise<void> {
   if (timer) { clearTimeout(timer.timer); workoutTimers.delete(id); timer.waiters.forEach(({ resolve }) => resolve()); }
   writeWorkouts(getStoredWorkouts().filter((entry) => entry.id !== id));
   notifyChange();
-  if (!gymCloudReady) return Promise.resolve();
   return enqueueCloudWrite({
+    ready: () => gymCloudReady,
     before: (userId) => { pendingWorkoutDeletes.add(userId, id); pendingWorkouts.remove(userId, id); },
   }, async (client, userId) => {
     const { error } = await client.from("gym_workouts").update({ deleted_at: new Date().toISOString() }).eq("id", id).eq("user_id", userId);
@@ -770,9 +757,9 @@ export function deleteWorkout(id: string): Promise<void> {
 export function saveCustomExercises(exercises: GymExercise[]): Promise<void> {
   writeCustomExercises(exercises);
   notifyChange();
-  if (!gymCloudReady) return Promise.resolve();
   const snapshot = getCustomExercises();
   return enqueueCloudWrite({
+    ready: () => gymCloudReady,
     before: (userId) => pendingExercises.add(userId, "all"),
   }, async (client, userId) => {
     if (!snapshot.length) { pendingExercises.remove(userId, "all"); return; }
@@ -788,8 +775,7 @@ export function saveRoutine(routine: GymRoutine): Promise<void> {
   notifyChange();
   const userId = getActiveCloudUserId();
   if (userId) pendingRoutines.add(userId, routine.id);
-  if (!gymV6Ready) return Promise.resolve();
-  return enqueueCloudWrite({}, async (client, writerId) => {
+  return enqueueCloudWrite({ ready: () => gymV6Ready }, async (client, writerId) => {
     const current = getStoredRoutines().find((entry) => entry.id === routine.id);
     if (!current) return;
     const { error } = await client.from("gym_routines").upsert(toCloudRoutine(writerId, current), { onConflict: "id" });
@@ -801,8 +787,8 @@ export function saveRoutine(routine: GymRoutine): Promise<void> {
 export function deleteRoutine(id: string): Promise<void> {
   writeRoutines(getStoredRoutines().filter((entry) => entry.id !== id));
   notifyChange();
-  if (!gymV6Ready) return Promise.resolve();
   return enqueueCloudWrite({
+    ready: () => gymV6Ready,
     before: (userId) => { pendingRoutineDeletes.add(userId, id); pendingRoutines.remove(userId, id); },
   }, async (client, userId) => {
     const { error } = await client.from("gym_routines").update({ deleted_at: new Date().toISOString() }).eq("id", id).eq("user_id", userId);
@@ -816,9 +802,8 @@ export function saveSplit(split: WorkoutCategory[]): Promise<void> {
   notifyChange();
   const userId = getActiveCloudUserId();
   if (userId) pendingSettings.add(userId, "split");
-  if (!gymV6Ready) return Promise.resolve();
   const snapshot = getStoredSplit();
-  return enqueueCloudWrite({}, async (client, writerId) => {
+  return enqueueCloudWrite({ ready: () => gymV6Ready }, async (client, writerId) => {
     const { error } = await client.from("gym_settings").upsert({ user_id: writerId, split: snapshot, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
     if (error) throw error;
     pendingSettings.remove(writerId, "split");

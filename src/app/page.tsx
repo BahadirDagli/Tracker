@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import type { User } from "@supabase/supabase-js";
 import { AlertTriangle, ChevronRight, ListTodo, LogOut, Palette, Sparkles, TrendingDown } from "lucide-react";
 import { BottomNav, Logo, Sidebar, viewHashes, type View } from "@/components/app/navigation";
@@ -24,13 +24,15 @@ import { HabitManager } from "@/components/today/habit-manager";
 import { MetricsForm } from "@/components/today/metrics-form";
 import { SleepStagesChart, type SleepStageSample } from "@/components/today/sleep-stages-chart";
 import { clearFeedCache, useAgenda } from "@/lib/agenda";
+import { cancelCloudLoad, loadCloud } from "@/lib/cloud-load";
 import {
   clearLocalCloudCopy,
   emptyHistorySnapshot,
   flushDebouncedDaySyncs,
   getActiveCloudUserId,
   getHistorySnapshot,
-  loadAndMigrateCloudHistory,
+  hasPendingDayChanges,
+  isCloudHistoryReady,
   removeCloudEvent,
   removeCloudFeed,
   removeCloudTodo,
@@ -53,7 +55,6 @@ import {
   emptyGymSnapshot,
   flushGymSyncs,
   getGymSnapshot,
-  loadGymCloud,
   saveCustomExercises,
   saveRoutine,
   saveSplit,
@@ -70,7 +71,6 @@ import {
   deleteSession,
   emptyFingerSnapshot,
   getFingerSnapshot,
-  loadFingerCloud,
   saveSession,
   type FingerSession,
   type FingerSnapshot,
@@ -80,7 +80,6 @@ import {
   deleteBoulderSession,
   emptyBoulderSnapshot,
   getBoulderSnapshot,
-  loadBoulderCloud,
   saveBoulderSession,
   type BoulderSession,
   type BoulderSnapshot,
@@ -99,7 +98,6 @@ import {
   ensureFinanceDefaults,
   getFinanceSnapshot,
   getServerFinanceSnapshot,
-  loadFinanceCloud,
   subscribeToFinance,
 } from "@/lib/finance";
 import { dayProgress } from "@/lib/habit-stats";
@@ -202,8 +200,8 @@ export default function Home() {
       setAuthReady(true);
       if (event === "SIGNED_IN" || event === "INITIAL_SESSION") {
         setCloudError("");
-        setSyncStatus(sessionUser ? "syncing" : "signed-out");
-        if (sessionUser) setSyncAttempt((attempt) => attempt + 1);
+        // The load starts once `user` is set; returning to the tab is handled below.
+        if (!sessionUser) setSyncStatus("signed-out");
       }
       if (event === "SIGNED_OUT" || !sessionUser) {
         setSyncStatus("signed-out");
@@ -263,7 +261,7 @@ export default function Home() {
         fat: String(metrics[2]),
         protein: String(metrics[3]),
       });
-      void syncCloudDay(date).then(() => {
+      void syncCloudDay(date, { fields: ["kcal", "carbs", "fat", "protein"] }).then(() => {
         setMfpImportMessage(`Vier Werte für ${date} wurden in Daymark gespeichert.`);
         respond("ok");
       }).catch(() => {
@@ -276,50 +274,48 @@ export default function Home() {
     return () => window.removeEventListener("daymark:mfp-import", handleMfpImport);
   }, [user]);
 
+  const loadFailed = useRef(false);
+
+  /** Fetches the latest cloud data. Without `force` a load that has just started is enough. */
+  const startCloudLoad = useCallback((force = false) => {
+    if (!user) return;
+    const load = loadCloud(user.id, force);
+    if (!load) return;
+    setSyncStatus("syncing");
+    setSyncAttempt((attempt) => attempt + 1);
+    void load.then((result) => {
+      if (result === "superseded") return;
+      loadFailed.current = result !== "done";
+      setCloudError(result === "done" ? "" : result.error);
+      setSyncStatus(result === "done" ? "synced" : "error");
+    });
+  }, [user]);
+
   useEffect(() => {
     if (!supabase || !user) {
       setActiveCloudUserId(null);
       return;
     }
+    // Active from the start, so changes made while loading are marked and uploaded afterwards.
+    setActiveCloudUserId(user.id);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- shows the status of the load that starts here
+    startCloudLoad(true);
 
-    let cancelled = false;
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 15_000);
-
-    loadAndMigrateCloudHistory(user.id, controller.signal)
-      .then(() => loadGymCloud(user.id, controller.signal))
-      .then(() => loadFingerCloud(user.id, controller.signal))
-      .then(() => loadBoulderCloud(user.id, controller.signal))
-      .then(() => mobilityStore.load(user.id, controller.signal))
-      .then(() => cutStore.load(user.id, controller.signal))
-      .then(() => loadFinanceCloud(user.id, controller.signal))
-      .then(() => {
-        if (cancelled) return;
-        setActiveCloudUserId(user.id);
-        setCloudError("");
-        setSyncStatus("synced");
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return;
-        setActiveCloudUserId(null);
-        setCloudError(
-          controller.signal.aborted
-            ? "Die Anfrage hat zu lange gedauert. Prüfe deine Verbindung und versuche es erneut."
-            : error instanceof Error ? error.message : "Cloud-Synchronisierung fehlgeschlagen.",
-        );
-        setSyncStatus("error");
-      })
-      .finally(() => {
-        window.clearTimeout(timeoutId);
-      });
-
+    // Get changes from other devices when the user comes back to this tab.
+    const refresh = () => { if (document.visibilityState === "visible") startCloudLoad(); };
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
+    window.addEventListener("pageshow", refresh);
     return () => {
-      cancelled = true;
-      window.clearTimeout(timeoutId);
-      controller.abort();
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("pageshow", refresh);
+      cancelCloudLoad();
       if (getActiveCloudUserId() === user.id) setActiveCloudUserId(null);
     };
-  }, [user, syncAttempt]);
+  }, [user, startCloudLoad]);
 
   useEffect(() => {
     // Send typed values that are still waiting for the debounce before the tab goes away.
@@ -369,15 +365,18 @@ export default function Home() {
     if (!supabase) return;
     setAuthError("");
     try {
-      if (user && getActiveCloudUserId() !== user.id) {
+      if (user && !isCloudHistoryReady()) {
         throw new Error("Abmelden erst möglich, wenn die Cloud-Daten erfolgreich geladen wurden.");
       }
       flushGymSyncs();
       await waitForCloudWrites();
+      if (user && hasPendingDayChanges(user.id)) {
+        throw new Error("Einige Änderungen sind noch nicht in der Cloud gespeichert. Versuche es mit Verbindung erneut.");
+      }
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
       setActiveCloudUserId(null);
-      clearLocalCloudCopy();
+      if (user) clearLocalCloudCopy(user.id);
       clearGymLocal();
       clearFingerLocal();
       clearBoulderLocal();
@@ -392,9 +391,14 @@ export default function Home() {
 
   function watchCloudWrite(write: Promise<void>) {
     if (!user || getActiveCloudUserId() !== user.id) return;
-    setSyncStatus("saving");
+    // Writes made while loading wait for the load, so keep showing that.
+    setSyncStatus((status) => status === "syncing" || status === "checking" ? status : "saving");
     void write
-      .then(() => setSyncStatus("synced"))
+      .then(() => {
+        // Saving works again after a failed load: get the current data, too.
+        if (loadFailed.current) startCloudLoad(true);
+        else setSyncStatus((status) => status === "syncing" ? status : "synced");
+      })
       .catch((error: unknown) => {
         setCloudError(error instanceof Error ? error.message : "Cloud-Synchronisierung fehlgeschlagen.");
         setSyncStatus("error");
@@ -488,18 +492,18 @@ export default function Home() {
   function toggleHabit(habitId: string) {
     if (!activeDayKey) return;
     saveCompleted(activeDayKey, completed.includes(habitId) ? completed.filter((id) => id !== habitId) : [...completed, habitId]);
-    watchCloudWrite(syncCloudDay(activeDayKey));
+    watchCloudWrite(syncCloudDay(activeDayKey, { habits: [habitId] }));
   }
 
   function updateTracker(field: TrackerField, value: string) {
     if (!activeDayKey) return;
     saveTrackerValues(activeDayKey, { [field]: value });
-    watchCloudWrite(syncCloudDayDebounced(activeDayKey));
+    watchCloudWrite(syncCloudDayDebounced(activeDayKey, { fields: [field] }));
   }
 
   function saveHabits(definitions: HabitDefinition[]) {
     saveHabitDefinitions(definitions);
-    watchCloudWrite(syncCloudHabitDefinitions(definitions));
+    watchCloudWrite(syncCloudHabitDefinitions());
   }
 
   function addEvent(event: CalendarEvent) {
@@ -584,7 +588,7 @@ export default function Home() {
           updatedAt: new Date().toISOString(),
         }];
     saveHabitDefinitions(next);
-    void syncCloudHabitDefinitions(next).catch(() => undefined);
+    void syncCloudHabitDefinitions().catch(() => undefined);
   }, []);
 
   // Create the habit once the finger tab is opened and the cloud data has loaded.
@@ -603,7 +607,7 @@ export default function Home() {
     const done = getStoredDays()[dateKey] ?? [];
     if (done.includes(habitId)) return;
     saveCompleted(dateKey, [...done, habitId]);
-    watchCloudWrite(syncCloudDay(dateKey));
+    watchCloudWrite(syncCloudDay(dateKey, { habits: [habitId] }));
   }
 
   function saveFingerSession(session: FingerSession) {
@@ -640,10 +644,7 @@ export default function Home() {
   }
 
   function retryCloudSync() {
-    if (!user) return;
-    setCloudError("");
-    setSyncStatus("syncing");
-    setSyncAttempt((attempt) => attempt + 1);
+    startCloudLoad(true);
   }
 
   if (process.env.NODE_ENV === "production" && !supabaseConfigured) {

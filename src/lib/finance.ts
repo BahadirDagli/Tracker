@@ -377,9 +377,22 @@ export async function loadFinanceCloud(userId: string, signal: AbortSignal) {
   ensureLoaded();
   const owner = readStorage(USER_KEY);
   const mine = !owner || owner === userId;
+  const transactionRows: TransactionRow[] = [];
+  const loadTransactions = async () => {
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase!.from("finance_transactions").select(TRANSACTION_COLUMNS)
+        .order("id").range(from, from + PAGE - 1).abortSignal(signal);
+      if (error) return error;
+      transactionRows.push(...(data as TransactionRow[]));
+      if (!data || data.length < PAGE) return null;
+    }
+  };
+  const [itemResult, transactionError] = await Promise.all([
+    supabase.from("finance_items").select("kind, id, data, updated_at, deleted_at").abortSignal(signal),
+    loadTransactions(),
+  ]);
+  // Read local data only now and store the result right away, so edits made during the requests are kept.
   const local = mine ? state : emptyState();
-
-  const itemResult = await supabase.from("finance_items").select("kind, id, data, updated_at, deleted_at").abortSignal(signal);
   if (itemResult.error) {
     if (!isMissingSchema(itemResult.error)) throw itemResult.error;
     cloudReady = false;
@@ -389,34 +402,13 @@ export async function loadFinanceCloud(userId: string, signal: AbortSignal) {
     publish();
     return;
   }
-  const transactionRows: TransactionRow[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await supabase.from("finance_transactions").select(TRANSACTION_COLUMNS)
-      .order("id").range(from, from + PAGE - 1).abortSignal(signal);
-    if (error) throw error;
-    transactionRows.push(...(data as TransactionRow[]));
-    if (!data || data.length < PAGE) break;
-  }
+  if (transactionError) throw transactionError;
 
   const none = new Set<string>();
   const itemDeletes = mine ? pendingItemDeletes.get(userId) : none;
   const transactionDeletes = mine ? pendingTransactionDeletes.get(userId) : none;
   const itemPending = mine ? pendingItems.get(userId) : none;
   const transactionPending = mine ? pendingTransactions.get(userId) : none;
-  const now = new Date().toISOString();
-
-  for (const key of itemDeletes) {
-    const { kind, id: itemId } = splitItemKey(key);
-    const { error } = await supabase.from("finance_items").update({ deleted_at: now }).eq("user_id", userId).eq("kind", kind).eq("id", itemId).abortSignal(signal);
-    if (error) throw error;
-    pendingItemDeletes.remove(userId, key);
-  }
-  for (let start = 0; start < transactionDeletes.size; start += 200) {
-    const chunk = [...transactionDeletes].slice(start, start + 200);
-    const { error } = await supabase.from("finance_transactions").update({ deleted_at: now }).eq("user_id", userId).in("id", chunk).abortSignal(signal);
-    if (error) throw error;
-    chunk.forEach((transactionId) => pendingTransactionDeletes.remove(userId, transactionId));
-  }
 
   // Items
   const merged = emptyState();
@@ -437,8 +429,6 @@ export async function loadFinanceCloud(userId: string, signal: AbortSignal) {
     }
     (merged[kind] as unknown) = [...byId.values()];
   }
-  await upsertChunks(itemUploads, (chunk) => supabase!.from("finance_items").upsert(chunk, { onConflict: "user_id,kind,id" }).abortSignal(signal));
-  itemUploads.forEach((row) => pendingItems.remove(userId, itemKey(row.kind, row.id)));
 
   // Transactions
   const remoteIds = new Set(transactionRows.map((row) => row.id));
@@ -451,9 +441,6 @@ export async function loadFinanceCloud(userId: string, signal: AbortSignal) {
   }
   const transactionUploads = local.transactions.filter((transaction) => !deletedIds.has(transaction.id) && (transactionPending.has(transaction.id) || !remoteIds.has(transaction.id)));
   transactionUploads.forEach((transaction) => transactions.set(transaction.id, transaction));
-  await upsertChunks(transactionUploads.map((transaction) => toTransactionRow(userId, transaction)),
-    (chunk) => supabase!.from("finance_transactions").upsert(chunk, { onConflict: "id" }).abortSignal(signal));
-  transactionUploads.forEach((transaction) => pendingTransactions.remove(userId, transaction.id));
   merged.transactions = sortTransactions([...transactions.values()]);
 
   cloudReady = true;
@@ -461,6 +448,34 @@ export async function loadFinanceCloud(userId: string, signal: AbortSignal) {
   writeStorage(USER_KEY, userId);
   commit(merged);
   publish();
+
+  const now = new Date().toISOString();
+
+  for (const key of itemDeletes) {
+    const { kind, id: itemId } = splitItemKey(key);
+    const { error } = await supabase.from("finance_items").update({ deleted_at: now }).eq("user_id", userId).eq("kind", kind).eq("id", itemId).abortSignal(signal);
+    if (error) throw error;
+    pendingItemDeletes.remove(userId, key);
+  }
+  for (let start = 0; start < transactionDeletes.size; start += 200) {
+    const chunk = [...transactionDeletes].slice(start, start + 200);
+    const { error } = await supabase.from("finance_transactions").update({ deleted_at: now }).eq("user_id", userId).in("id", chunk).abortSignal(signal);
+    if (error) throw error;
+    chunk.forEach((transactionId) => pendingTransactionDeletes.remove(userId, transactionId));
+  }
+
+  await upsertChunks(itemUploads, (chunk) => supabase!.from("finance_items").upsert(chunk, { onConflict: "user_id,kind,id" }).abortSignal(signal));
+  const unchangedItems = new Map(itemKinds.flatMap((kind) => (state[kind] as { id: string; updatedAt: string }[]).map((item) => [itemKey(kind, item.id), item.updatedAt])));
+  itemUploads.forEach((row) => {
+    const key = itemKey(row.kind, row.id);
+    if (unchangedItems.get(key) === row.data.updatedAt) pendingItems.remove(userId, key);
+  });
+  await upsertChunks(transactionUploads.map((transaction) => toTransactionRow(userId, transaction)),
+    (chunk) => supabase!.from("finance_transactions").upsert(chunk, { onConflict: "id" }).abortSignal(signal));
+  const updatedAt = new Map(state.transactions.map((transaction) => [transaction.id, transaction.updatedAt]));
+  transactionUploads.forEach((transaction) => {
+    if (updatedAt.get(transaction.id) === transaction.updatedAt) pendingTransactions.remove(userId, transaction.id);
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -476,8 +491,8 @@ export function saveFinanceItems<K extends ItemKind>(kind: K, items: FinanceItem
   publish();
   const userId = getActiveCloudUserId();
   if (userId) ids.forEach((itemId) => pendingItems.add(userId, itemKey(kind, itemId)));
-  if (!cloudReady || !updated.length) return Promise.resolve();
-  return enqueueCloudWrite({}, async (client, writerId) => {
+  if (!updated.length) return Promise.resolve();
+  return enqueueCloudWrite({ ready: () => cloudReady }, async (client, writerId) => {
     const current = (state[kind] as { id: string; updatedAt: string }[]).filter((item) => ids.has(item.id));
     await upsertChunks(current.map((item) => toItemRow(writerId, kind, item)), (chunk) => client.from("finance_items").upsert(chunk, { onConflict: "user_id,kind,id" }));
     current.forEach((item) => pendingItems.remove(writerId, itemKey(kind, item.id)));
@@ -495,8 +510,7 @@ export function deleteFinanceItem(kind: ItemKind, itemId: string): Promise<void>
   const key = itemKey(kind, itemId);
   const userId = getActiveCloudUserId();
   if (userId) { pendingItemDeletes.add(userId, key); pendingItems.remove(userId, key); }
-  if (!cloudReady) return Promise.resolve();
-  return enqueueCloudWrite({}, async (client, writerId) => {
+  return enqueueCloudWrite({ ready: () => cloudReady }, async (client, writerId) => {
     const { error } = await client.from("finance_items").update({ deleted_at: new Date().toISOString() }).eq("user_id", writerId).eq("kind", kind).eq("id", itemId);
     if (error) throw error;
     pendingItemDeletes.remove(writerId, key);
@@ -515,8 +529,8 @@ export function saveTransactions(list: FinanceTransaction[]): Promise<void> {
   publish();
   const userId = getActiveCloudUserId();
   if (userId) ids.forEach((transactionId) => pendingTransactions.add(userId, transactionId));
-  if (!cloudReady || !updated.length) return Promise.resolve();
-  return enqueueCloudWrite({}, async (client, writerId) => {
+  if (!updated.length) return Promise.resolve();
+  return enqueueCloudWrite({ ready: () => cloudReady }, async (client, writerId) => {
     const current = state.transactions.filter((transaction) => ids.has(transaction.id));
     await upsertChunks(current.map((transaction) => toTransactionRow(writerId, transaction)), (chunk) => client.from("finance_transactions").upsert(chunk, { onConflict: "id" }));
     current.forEach((transaction) => pendingTransactions.remove(writerId, transaction.id));
@@ -530,8 +544,8 @@ export function deleteTransactions(idsToDelete: string[]): Promise<void> {
   publish();
   const userId = getActiveCloudUserId();
   if (userId) ids.forEach((transactionId) => { pendingTransactionDeletes.add(userId, transactionId); pendingTransactions.remove(userId, transactionId); });
-  if (!cloudReady || !ids.size) return Promise.resolve();
-  return enqueueCloudWrite({}, async (client, writerId) => {
+  if (!ids.size) return Promise.resolve();
+  return enqueueCloudWrite({ ready: () => cloudReady }, async (client, writerId) => {
     const list = [...ids];
     for (let start = 0; start < list.length; start += 200) {
       const chunk = list.slice(start, start + 200);
