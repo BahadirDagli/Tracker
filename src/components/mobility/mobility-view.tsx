@@ -74,7 +74,7 @@ export function MobilityView({
     <div className="grid gap-4">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-ink">Mobility</h1>
-        <p className="text-sm text-muted">Tägliche Routinen für den Unterkörper mit Intervall-Timer</p>
+        <p className="text-sm text-muted">Tägliche Routinen für den ganzen Körper mit Intervall-Timer</p>
       </div>
 
       {migrationNote && (
