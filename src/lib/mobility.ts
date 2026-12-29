@@ -1,5 +1,5 @@
 /**
- * Lower-body mobility: fixed stretching routines and saved sessions (local first,
+ * Mobility: fixed stretching routines and saved sessions (local first,
  * synced to Supabase once migration 013 exists). The interval timer is shared
  * with the finger training.
  */
@@ -14,7 +14,8 @@ import { createSessionStore, type SessionSnapshot } from "@/lib/session-store";
 export type StretchId =
   | "squat" | "calf" | "hipFlexor" | "hamstring" | "pigeon" | "ninety" | "frog"
   | "kneeToWall" | "soleus" | "shinRaise" | "calfRaise" | "wallSit" | "heelBridge" | "figureFour" | "butterfly"
-  | "catCow" | "birdDog";
+  | "catCow" | "birdDog"
+  | "thoracicTurn" | "wristFlexor" | "scapPush" | "wallSlide" | "latWall" | "doorPec" | "fingerSpread";
 
 type Stretch = {
   id: StretchId;
@@ -22,7 +23,7 @@ type Stretch = {
   /** What it stretches or strengthens. */
   target: string;
   cue: string;
-  /** Held once per leg instead of once with both. */
+  /** Held once per side instead of once with both. */
   perSide: boolean;
   /** Strengthening instead of stretching. */
   strength?: boolean;
@@ -58,6 +59,13 @@ const stretches = {
   figureFour: { id: "figureFour", name: "Figur 4 im Sitzen", target: "Po und Außenrotatoren", perSide: true, cue: "Knöchel auf das andere Knie legen, Fuß anziehen. Mit geradem Rücken vorbeugen, Knie nicht herunterdrücken." },
   catCow: { id: "catCow", name: "Katze-Kuh", target: "Unterer Rücken", perSide: false, cue: "Vierfüßlerstand. Rücken langsam rund machen und wieder sanft durchhängen lassen, nur so weit es angenehm ist." },
   birdDog: { id: "birdDog", name: "Bird Dog", target: "Rumpf und unterer Rücken", perSide: true, strength: true, cue: "Vierfüßlerstand. Dieses Bein und den Gegenarm lang ausstrecken, Rücken gerade halten, Becken nicht kippen." },
+  thoracicTurn: { id: "thoracicTurn", name: "Aufdrehen im Vierfüßlerstand", target: "Brustwirbelsäule", perSide: true, cue: "Diesen Arm langsam zur Decke öffnen, der Blick folgt der Hand, dann zurück zum Boden. Das Becken bleibt ruhig." },
+  wristFlexor: { id: "wristFlexor", name: "Unterarmbeuger am Boden", target: "Unterarme und Handgelenke", perSide: false, cue: "Vierfüßlerstand, Finger zeigen zu den Knien, Handflächen flach. Po sanft nach hinten schieben, bis es im Unterarm zieht." },
+  scapPush: { id: "scapPush", name: "Schulterblatt-Liegestütz", target: "Schulterblatt-Stabilität", perSide: false, strength: true, cue: "Stütz mit gestreckten Armen. Brust zwischen die Schulterblätter sinken lassen, dann den Boden wegdrücken. Leichter: im Vierfüßlerstand." },
+  wallSlide: { id: "wallSlide", name: "Wandgleiten", target: "Schultern und unterer Trapez", perSide: false, strength: true, cue: "Unterarme an die Wand, leicht andrücken und langsam hoch und runter gleiten. Schultern weg von den Ohren, kein Hohlkreuz." },
+  latWall: { id: "latWall", name: "Latissimus an der Wand", target: "Latissimus und Schultern", perSide: false, cue: "Hände auf Brusthöhe an die Wand, Hüfte nach hinten, Brust sinken lassen. Knie leicht gebeugt, Rücken lang." },
+  doorPec: { id: "doorPec", name: "Brust im Türrahmen", target: "Brust und vordere Schulter", perSide: true, cue: "Diesen Unterarm an den Rahmen, Ellenbogen auf Schulterhöhe. Einen Schritt nach vorn, ohne ins Hohlkreuz zu gehen." },
+  fingerSpread: { id: "fingerSpread", name: "Finger spreizen", target: "Fingerstrecker", perSide: false, strength: true, cue: "Beide Hände: Finger langsam weit öffnen, kurz halten, wieder schließen. Schwerer mit einem Gummiband um die Finger." },
   butterfly: { id: "butterfly", name: "Schmetterling", target: "Adduktoren", perSide: false, cue: "Fußsohlen aneinander, aufrecht sitzen, Knie locker sinken lassen. Bei Druck im Knie die Füße weiter weg." },
 } satisfies Record<StretchId, Stretch>;
 
@@ -65,22 +73,59 @@ function hold(stretch: Stretch, seconds: number): MobilityExercise {
   return { ...stretch, sets: 1, reps: stretch.perSide ? 2 : 1, hangSeconds: seconds, restRepSeconds: stretch.perSide ? 5 : 0, restSetSeconds: 0 };
 }
 
+const boulderNotes = [
+  "Am besten nach dem Bouldern oder abends, nicht direkt vor harten Versuchen.",
+  "Ziehen im Muskel ist in Ordnung. Bei stechendem Schmerz oder Schmerz im Gelenk weniger tief gehen oder die Übung überspringen.",
+  "Ist es am nächsten Morgen schlimmer als vorher, die Kräftigung einen Tag auslassen.",
+  "Zügig abklären: Knie blockiert, gibt nach oder schwillt an, das Schienbein tut in Ruhe oder an einem Punkt weh, oder die Wade ist geschwollen, warm oder gerötet.",
+  "Rücken: Strahlt der Schmerz ins Bein aus oder kribbelt es dort, zeitnah abklären. Bei Taubheit im Schritt, Schwäche in den Beinen oder Problemen mit Blase oder Darm sofort in die Notaufnahme.",
+];
+
+const ankleTest = "Fortschritt messen: einmal pro Woche den größten Abstand von der großen Zehe zur Wand notieren, bei dem das Knie mit Ferse am Boden noch die Wand berührt.";
+
+/** Kneeling with a sore knee needs padding. */
+const softHipFlexor: Stretch = { ...stretches.hipFlexor, cue: "Weiches Polster unter das hintere Knie, Po anspannen, Hüfte nach vorn. Drückt es im Knie, die Übung überspringen." };
+
 export const mobilityRoutines: MobilityRoutine[] = [
   {
     id: "boulder-daily",
     name: "Daily Bouldern",
-    summary: "Für tiefe Fersen auf Slabs, belastbare Knie, offene Hüften und einen stabilen unteren Rücken. Dehnen und leichte Kräftigung.",
+    summary: "Einmal der ganze Körper: Schultern, Brust, Rücken, Unterarme, Hüfte und Sprunggelenke. Dehnen und leichte Kräftigung.",
     caution: "Alles nur schmerzfrei. Heelhooks pausieren, solange sie im Knie wehtun. Halten die Schmerzen an, lass sie ärztlich oder physiotherapeutisch abklären.",
     prepSeconds: 10,
     switchSeconds: 10,
     notes: [
-      "Am besten nach dem Bouldern oder abends, nicht direkt vor harten Versuchen.",
-      "Ziehen im Muskel ist in Ordnung. Bei stechendem Schmerz oder Schmerz im Gelenk weniger tief gehen oder die Übung überspringen.",
-      "Ist es am nächsten Morgen schlimmer als vorher, die Kräftigung einen Tag auslassen.",
-      "Fortschritt messen: einmal pro Woche den größten Abstand von der großen Zehe zur Wand notieren, bei dem das Knie mit Ferse am Boden noch die Wand berührt.",
-      "Zügig abklären: Knie blockiert, gibt nach oder schwillt an, das Schienbein tut in Ruhe oder an einem Punkt weh, oder die Wade ist geschwollen, warm oder gerötet.",
-      "Rücken: Strahlt der Schmerz ins Bein aus oder kribbelt es dort, zeitnah abklären. Bei Taubheit im Schritt, Schwäche in den Beinen oder Problemen mit Blase oder Darm sofort in die Notaufnahme.",
+      ...boulderNotes,
+      "Schulter und Ellenbogen: Bei Schmerz nachts, Kraftverlust, Taubheit im Arm oder Instabilität abklären lassen.",
+      ankleTest,
     ],
+    exercises: [
+      hold(stretches.catCow, 45),
+      hold(stretches.thoracicTurn, 30),
+      hold(stretches.wristFlexor, 40),
+      hold(stretches.birdDog, 30),
+      hold(stretches.scapPush, 30),
+      hold(stretches.wallSlide, 45),
+      hold(stretches.latWall, 45),
+      hold(stretches.doorPec, 30),
+      hold(stretches.fingerSpread, 30),
+      hold(stretches.kneeToWall, 45),
+      hold(stretches.shinRaise, 40),
+      hold(stretches.calfRaise, 40),
+      hold(stretches.heelBridge, 40),
+      hold(softHipFlexor, 40),
+      hold(stretches.figureFour, 40),
+      hold(stretches.butterfly, 45),
+    ],
+  },
+  {
+    id: "boulder-lower",
+    name: "Bouldern Unterkörper",
+    summary: "Der Schwerpunkt für Knie, Sprunggelenke und Hüfte, mit tiefer Wade und Wandsitz. Für Tage, an denen du unten mehr machen willst.",
+    caution: "Alles nur schmerzfrei. Heelhooks pausieren, solange sie im Knie wehtun. Halten die Schmerzen an, lass sie ärztlich oder physiotherapeutisch abklären.",
+    prepSeconds: 10,
+    switchSeconds: 10,
+    notes: [...boulderNotes, ankleTest],
     exercises: [
       hold(stretches.catCow, 45),
       hold(stretches.kneeToWall, 45),
@@ -90,7 +135,7 @@ export const mobilityRoutines: MobilityRoutine[] = [
       hold(stretches.wallSit, 30),
       hold(stretches.heelBridge, 40),
       hold(stretches.birdDog, 30),
-      hold({ ...stretches.hipFlexor, cue: "Weiches Polster unter das hintere Knie, Po anspannen, Hüfte nach vorn. Drückt es im Knie, die Übung überspringen." }, 45),
+      hold(softHipFlexor, 45),
       hold(stretches.figureFour, 45),
       hold(stretches.butterfly, 60),
     ],

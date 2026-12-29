@@ -22,7 +22,7 @@ type Shape = {
   /** Marks the stretched area. */
   target?: boolean;
 };
-type Pose = { shapes: Shape[]; head: Point };
+type Pose = { shapes: Shape[]; /** Left out when only a hand is shown. */ head?: Point };
 type Figure = {
   /** The leg that is stretched in the drawing as defined; the other side is mirrored. */
   side: "left" | "right" | "both";
@@ -251,6 +251,54 @@ function birdDog(knee: Point, ankle: Point, toe: Point, elbow: Point, hand: Poin
   return { head: [145, 92], shapes: [...leg(hip, [84, 131], [52, 132], [43, 133], true), arm([shoulder, elbow, hand], true), trunk(hip, shoulder), ...leg(hip, knee, ankle, toe), arm([shoulder, [127, 114], [127, 133]]), target([[82, 96], [108, 93]])] };
 }
 
+/** On hands and knees, the near arm opens to the ceiling. */
+function thoracicTurn(shoulder: Point, elbow: Point, hand: Point, head: Point): Pose {
+  const hip: Point = [72, 98];
+  return { head, shapes: [arm([[116, 97], [118, 114], [118, 133]], true), trunk(hip, shoulder), ...leg(hip, [72, 131], [40, 132], [31, 133]), arm([shoulder, elbow, hand]), target([between(hip, shoulder, 0.5), between(hip, shoulder, 0.9)].map(([x, y]) => [x, y - 4] as Point))] };
+}
+
+/** On hands and knees, fingers pointing back to the knees. */
+function wristFlexor(hip: Point, shoulder: Point): Pose {
+  const hand: Point = [120, 132];
+  return { head: headFrom(hip, shoulder), shapes: [trunk(hip, shoulder), ...leg(hip, [74, 131], [42, 132], [33, 133]), arm([shoulder, hand]), { points: [hand, [107, 134]], width: 6 }, target([between(shoulder, hand, 0.5), between(shoulder, hand, 0.9)], 5)] };
+}
+
+/** Push-up position with straight arms, only the chest sinks and rises. */
+function scapPush(shoulderY: number): Pose {
+  const shoulder: Point = [128, shoulderY];
+  const ankle: Point = [20, 126];
+  const hip = between(shoulder, ankle, 0.4);
+  return { head: [147, shoulderY - 3], shapes: [trunk(hip, shoulder), ...leg(hip, between(shoulder, ankle, 0.7), ankle, [25, 134]), arm([[128, 95], [129, 114], [130, 133]]), target([[108, shoulderY + 1], [120, shoulderY - 4]])] };
+}
+
+/** Standing, facing the wall, forearms sliding up. */
+function wallSlide(elbow: Point, hand: Point): Pose {
+  const hip: Point = [92, 80];
+  const shoulder: Point = [96, 46];
+  const ankle: Point = [88, 131];
+  return { head: headFrom(hip, shoulder, 18), shapes: [trunk(hip, shoulder), ...leg(hip, joint(hip, ankle, 27, 27, 1), ankle, [102, 133]), arm([shoulder, elbow, hand]), target([[90, 50], [90, 66]])] };
+}
+
+/** Hands on the wall, hips back, chest sinking. */
+function latWall(hip: Point, shoulder: Point): Pose {
+  const ankle: Point = [82, 131];
+  return { head: headFrom(hip, shoulder), shapes: [trunk(hip, shoulder), ...leg(hip, joint(hip, ankle, 32, 32, 1), ankle, [96, 133]), armTo(shoulder, [154, 66], 1), target([between(hip, shoulder, 0.45), between(hip, shoulder, 0.95)].map(([x, y]) => [x, y + 3] as Point))] };
+}
+
+/** Forearm on the door frame, stepping through. */
+function doorPec(hip: Point): Pose {
+  const shoulder: Point = [hip[0] + 1, hip[1] - 42];
+  const front: Point = [126, 131];
+  const back: Point = [72, 131];
+  return { head: headFrom(hip, shoulder), shapes: [...leg(hip, joint(hip, back, THIGH, SHIN, 1), back, [86, 133], true), trunk(hip, shoulder), ...leg(hip, joint(hip, front, THIGH, SHIN, 1), front, [140, 133]), arm([shoulder, [82, 48], [82, 26]]), target([[shoulder[0] + 4, shoulder[1] + 1], [shoulder[0] + 5, shoulder[1] + 14]])] };
+}
+
+/** One hand, back of the hand towards the viewer. `tips` runs from the thumb to the little finger. */
+function fingerSpread(tips: Point[]): Pose {
+  const bases: Point[] = [[86, 94], [87, 74], [96, 71], [105, 72], [114, 76]];
+  return { shapes: [{ points: [[100, 100], [100, 143]], width: 20 }, { points: [[95, 82], [105, 82], [103, 98], [97, 98], [95, 82]], width: 22 }, ...bases.map((base, index): Shape => ({ points: [base, tips[index]], width: index ? 8 : 9 })), target([[100, 114], [100, 134]], 8)] };
+}
+
 /** The first view is the one used for the small still picture. */
 const figures: Record<StretchId, Figure[]> = {
   squat: [{ side: "both", view: "side", poses: [squat([80, 90], [97, 52], [130, 70]), squat([77, 114], [97, 77], [131, 90])] }],
@@ -274,6 +322,13 @@ const figures: Record<StretchId, Figure[]> = {
   heelBridge: [{ side: "both", view: "side", poses: [heelBridge([93, 127]), heelBridge([91, 107])] }],
   catCow: [{ side: "both", view: "side", poses: [catCow(107, [134, 86]), catCow(84, [131, 110])] }],
   birdDog: [{ side: "right", view: "side", poses: [birdDog([84, 131], [52, 132], [43, 133], [127, 114], [127, 133]), birdDog([51, 95], [18, 92], [12, 100], [149, 88], [171, 82])] }],
+  thoracicTurn: [{ side: "right", view: "side", poses: [thoracicTurn([116, 97], [116, 115], [114, 133], [135, 97]), thoracicTurn([114, 94], [115, 71], [116, 49], [134, 88])] }],
+  wristFlexor: [{ side: "both", view: "side", poses: [wristFlexor([76, 98], [118, 95]), wristFlexor([64, 101], [106, 97])] }],
+  scapPush: [{ side: "both", view: "side", poses: [scapPush(101), scapPush(91)] }],
+  wallSlide: [{ side: "both", view: "side", wallX: 130, poses: [wallSlide([116, 58], [123, 37]), wallSlide([114, 30], [123, 10])] }],
+  latWall: [{ side: "both", view: "side", wallX: 160, poses: [latWall([84, 72], [112, 45]), latWall([68, 74], [110, 76])] }],
+  doorPec: [{ side: "right", view: "side", wallX: 76, poses: [doorPec([97, 88]), doorPec([106, 90])] }],
+  fingerSpread: [{ side: "both", view: "front", poses: [fingerSpread([[91, 70], [94, 50], [98, 45], [102, 46], [106, 52]]), fingerSpread([[54, 72], [70, 36], [92, 26], [115, 29], [138, 45]])] }],
   figureFour: [{ side: "left", view: "front", poses: [figureFour(54), figureFour(64)] }],
   butterfly: [{ side: "both", view: "front", poses: [butterfly(110, 74), butterfly(124, 76)] }],
 };
@@ -294,6 +349,7 @@ function Motion({ attribute, from, to }: { attribute: string; from: string | num
 
 function FigureView({ figure, narrow, side, moving }: { figure: Figure; /** Crops the empty sides, for two views next to each other. */ narrow: boolean; side?: "left" | "right"; moving: boolean }) {
   const [start, end] = figure.poses;
+  const [startHead, endHead] = [start.head, end.head];
   const mirrored = side !== undefined && figure.side !== "both" && figure.side !== side;
 
   return (
@@ -313,10 +369,12 @@ function FigureView({ figure, narrow, side, moving }: { figure: Figure; /** Crop
             </g>
           );
         })}
-        <circle cx={round(end.head[0])} cy={round(end.head[1])} r={9.5} fill="currentColor" stroke="var(--surface)" strokeWidth={figure.view === "top" ? 2 : 0}>
-          {moving && <Motion attribute="cx" from={round(start.head[0])} to={round(end.head[0])} />}
-          {moving && <Motion attribute="cy" from={round(start.head[1])} to={round(end.head[1])} />}
-        </circle>
+        {startHead && endHead && (
+          <circle cx={round(endHead[0])} cy={round(endHead[1])} r={9.5} fill="currentColor" stroke="var(--surface)" strokeWidth={figure.view === "top" ? 2 : 0}>
+            {moving && <Motion attribute="cx" from={round(startHead[0])} to={round(endHead[0])} />}
+            {moving && <Motion attribute="cy" from={round(startHead[1])} to={round(endHead[1])} />}
+          </circle>
+        )}
       </g>
     </svg>
   );
