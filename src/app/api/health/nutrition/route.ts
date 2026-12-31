@@ -15,6 +15,12 @@ function parseNumber(value: unknown) {
   return Number(/,\d{1,2}$/.test(normalized) ? normalized.replace(/\./g, "").replace(",", ".") : normalized.replace(/,/g, ""));
 }
 
+// Opening the URL in Safari shows whether the deployment has the route and its variables,
+// without revealing any of them. The Shortcut itself always uses POST.
+export function GET() {
+  return NextResponse.json({ ok: true, route: "nutrition", configured: getHealthSyncConfig() !== null }, { headers: { "Cache-Control": "no-store" } });
+}
+
 export async function POST(request: Request) {
   const config = getHealthSyncConfig();
   if (!config) return NextResponse.json({ error: "Health-Synchronisierung ist serverseitig noch nicht eingerichtet." }, { status: 503 });
