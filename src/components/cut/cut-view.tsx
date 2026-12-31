@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { AlertTriangle, CalendarCheck, Check, ChevronLeft, ChevronRight, Dumbbell, HeartPulse, LineChart, Mountain, Scale, Settings2, TrendingDown, Trophy, Utensils } from "lucide-react";
 import { EnergyCard, GoalsSheet, primaryButton, secondaryButton } from "@/components/cut/cut-forms";
+import { MealsCard } from "@/components/cut/meals-card";
 import { WeightTrendChart } from "@/components/cut/weight-trend-chart";
 import { DayNavigator, relativeDayLabel } from "@/components/today/day-navigator";
 import { Card, CardHeader, SegmentedControl, StatTile } from "@/components/ui/card";
@@ -42,6 +43,7 @@ import {
   type CutSettings,
   type DayTargets,
   type KcalReview,
+  type Nutrients,
   type ReviewData,
   type Trackers,
 } from "@/lib/cut";
@@ -66,6 +68,7 @@ export function CutView({
   migrationNote,
   onChangeDay,
   onTracker,
+  onAddToDay,
   onSave,
   onDelete,
   onOpenGym,
@@ -79,6 +82,8 @@ export function CutView({
   migrationNote: boolean;
   onChangeDay: (dateKey: string) => void;
   onTracker: (field: TrackerField, value: string) => void;
+  /** Adds to the saved day total; negative values subtract. */
+  onAddToDay: (dateKey: string, change: Nutrients) => void;
   onSave: (entry: CutEntry) => void;
   onDelete: (id: string) => void;
   onOpenGym: () => void;
@@ -192,6 +197,8 @@ export function CutView({
       {!needs && energyCard}
 
       <DayNavigator dayKey={dayKey} todayKey={todayKey} onChange={onChangeDay} progressFor={(key) => (dayValue(trackers, key, "kcal") ?? 0) / targetsFor(settings, phaseOn(settings, pauses, holdSince, key)).kcal} />
+
+      <MealsCard key={`meals-${dayKey}`} entries={entries} trackers={trackers} dayKey={dayKey} todayKey={todayKey} onChangeDay={onChangeDay} onSave={onSave} onDelete={onDelete} onAddToDay={onAddToDay} />
 
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-2">
         <DayCard

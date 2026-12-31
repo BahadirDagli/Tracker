@@ -21,7 +21,7 @@ import {
 import { formatNumber } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 
-const inputClass = "h-11 w-full min-w-0 rounded-xl border border-line bg-surface px-3 text-base tabular-nums text-ink outline-none focus-visible:ring-2 focus-visible:ring-forest";
+export const inputClass = "h-11 w-full min-w-0 rounded-xl border border-line bg-surface px-3 text-base tabular-nums text-ink outline-none focus-visible:ring-2 focus-visible:ring-forest";
 export const primaryButton = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-forest px-4 py-2 text-sm font-semibold text-forest-contrast transition-colors hover:bg-forest/90 disabled:opacity-50";
 export const secondaryButton = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line px-4 py-2 text-sm font-semibold text-ink transition-colors hover:bg-surface-2";
 

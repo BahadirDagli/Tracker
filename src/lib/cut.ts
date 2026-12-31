@@ -125,7 +125,44 @@ export type ReviewEntry = EntryBase & { kind: "review"; data: ReviewData };
 export type PauseEntry = EntryBase & { kind: "pause"; data: { until: string } };
 /** Training ticked by hand, without a detailed log. */
 export type TrainingEntry = EntryBase & { kind: "training"; data: { strength: boolean; boulder: boolean } };
-export type CutEntry = SettingsEntry | CheckinEntry | ReviewEntry | PauseEntry | TrainingEntry;
+/** Something eaten on dateKey. The day total in daily_entries is kept separately. */
+export type MealEntry = EntryBase & { kind: "meal"; data: MealData };
+export type CutEntry = SettingsEntry | CheckinEntry | ReviewEntry | PauseEntry | TrainingEntry | MealEntry;
+
+export type MealSlot = "morning" | "noon" | "evening" | "snack";
+export const mealSlots: { id: MealSlot; label: string }[] = [
+  { id: "morning", label: "Morgens" },
+  { id: "noon", label: "Mittags" },
+  { id: "evening", label: "Abends" },
+  { id: "snack", label: "Snacks" },
+];
+
+export type Nutrients = { kcal: number; protein: number; carbs: number; fat: number };
+export const nutrientFields = ["kcal", "protein", "carbs", "fat"] as const satisfies readonly (keyof Nutrients)[];
+export const MEAL_NAME_MAX = 120;
+export type MealData = Nutrients & {
+  slot: MealSlot;
+  name: string;
+  /** The time of day was only estimated when the meal was added. */
+  slotGuessed: boolean;
+  /** Keeps the order when a meal is edited later. */
+  addedAt: string;
+};
+
+export function sumNutrients(items: Nutrients[]): Nutrients {
+  const total = (field: keyof Nutrients) => Math.round(items.reduce((sum, item) => sum + item[field], 0) * 10) / 10;
+  return { kcal: total("kcal"), protein: total("protein"), carbs: total("carbs"), fat: total("fat") };
+}
+
+/** Meals of each day in the order they were added. */
+export function mealsByDay(entries: CutEntry[]) {
+  const days = new Map<string, MealEntry[]>();
+  for (const entry of entries) {
+    if (entry.kind === "meal") days.set(entry.dateKey, [...(days.get(entry.dateKey) ?? []), entry]);
+  }
+  days.forEach((meals) => meals.sort((first, second) => first.data.addedAt.localeCompare(second.data.addedAt)));
+  return days;
+}
 
 function normalizeSettings(value: Record<string, unknown>): CutSettings {
   const result: CutSettings = { ...defaultCutSettings };
@@ -160,6 +197,16 @@ export function normalizeCutEntries(value: unknown): CutEntry[] {
       return [{ ...base, kind: "review", data: { type: data.type === "fatigue" ? "fatigue" : "kcal", accepted: data.accepted === true, rate: typeof data.rate === "number" ? data.rate : null, from: number(data.from), to: number(data.to) } }];
     }
     if (entry.kind === "pause") return isDateKeyFormat(data.until) ? [{ ...base, kind: "pause", data: { until: data.until } }] : [];
+    if (entry.kind === "meal") {
+      const slot = mealSlots.find((option) => option.id === data.slot)?.id;
+      const name = typeof data.name === "string" ? data.name.trim().slice(0, MEAL_NAME_MAX) : "";
+      const amount = (field: unknown) => typeof field === "number" && Number.isFinite(field) && field > 0 ? Math.min(field, 20_000) : 0;
+      if (!slot || !name) return [];
+      return [{ ...base, kind: "meal", data: {
+        slot, name, slotGuessed: data.slotGuessed === true, addedAt: typeof data.addedAt === "string" ? data.addedAt : "",
+        kcal: amount(data.kcal), protein: amount(data.protein), carbs: amount(data.carbs), fat: amount(data.fat),
+      } }];
+    }
     if (entry.kind === "training") return [{ ...base, kind: "training", data: { strength: data.strength === true, boulder: data.boulder === true } }];
     return [];
   });

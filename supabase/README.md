@@ -18,5 +18,6 @@ Alle Dateien in `migrations/` im Supabase **SQL Editor** in aufsteigender Reihen
 | `012_bouldering.sql` | Boulder-Einheiten (`boulder_sessions`) |
 | `013_mobility.sql` | Mobility-Einheiten (`mobility_sessions`) |
 | `014_weight_cut.sql` | Abnehmen fürs Bouldern: Ziele, Wochen-Checks, Kalorienprüfungen, Pausen (`cut_entries`) |
+| `015_meals.sql` | Einzelne Mahlzeiten mit Tageszeit (`cut_entries`, Art `meal`) |
 
 Neue Änderungen bekommen eine neue Datei mit der nächsten Nummer, statt eine bestehende Datei zu kopieren.
