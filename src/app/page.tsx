@@ -92,6 +92,7 @@ import {
   type MobilitySession,
   type MobilitySnapshot,
 } from "@/lib/mobility";
+import { nutrientFields, type Nutrients } from "@/lib/cut";
 import { cutStore, emptyCutSnapshot, getCutSnapshot, type CutSnapshot } from "@/lib/cut-store";
 import {
   clearFinanceLocal,
@@ -108,6 +109,7 @@ import {
   getStoredEvents,
   getStoredHabitDefinitions,
   getStoredTodos,
+  getStoredTrackerDays,
   saveCompleted,
   saveEvents,
   saveFeeds,
@@ -501,6 +503,18 @@ export default function Home() {
     watchCloudWrite(syncCloudDayDebounced(activeDayKey, { fields: [field] }));
   }
 
+  /** Changes a day's calories and macros by a meal that was added, edited or removed. */
+  function addToDay(dateKey: string, change: Nutrients) {
+    const stored = getStoredTrackerDays()[dateKey] ?? emptyTrackerValues;
+    const fields = nutrientFields.filter((field) => change[field] !== 0);
+    if (!fields.length) return;
+    saveTrackerValues(dateKey, Object.fromEntries(fields.map((field) => {
+      const total = Math.max(0, Math.round((Number(stored[field]) + change[field]) * 10) / 10);
+      return [field, total ? String(total) : ""];
+    })));
+    watchCloudWrite(syncCloudDay(dateKey, { fields: [...fields] }));
+  }
+
   function saveHabits(definitions: HabitDefinition[]) {
     saveHabitDefinitions(definitions);
     watchCloudWrite(syncCloudHabitDefinitions());
@@ -863,6 +877,7 @@ export default function Home() {
                   migrationNote={Boolean(user && cut.cloudChecked && !cut.cloudReady)}
                   onChangeDay={changeDay}
                   onTracker={updateTracker}
+                  onAddToDay={addToDay}
                   onSave={(entry) => watchCloudWrite(cutStore.save(entry))}
                   onDelete={(id) => watchCloudWrite(cutStore.remove(id))}
                   onOpenGym={() => changeView("gym")}
